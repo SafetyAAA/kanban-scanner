@@ -80,6 +80,13 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
 .switch input{width:22px;height:22px}
 .big{min-height:60px;font-size:18px}
 .queue{background:#fff4dc;color:#7a3e00;border-radius:12px;padding:10px 14px;font-size:14px;font-weight:600}
+#still{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:1}
+#reader .guide{z-index:2}
+#reader.frozen .guide i{display:none}
+.confirm{margin-top:12px;border:2px solid var(--blue);border-radius:14px;padding:14px;background:#f4f8ff}
+.cf-label{font-size:13px;color:var(--muted);font-weight:600}
+.cf-code{font-family:var(--mono);font-size:22px;font-weight:700;word-break:break-all;color:var(--navy)}
+.cf-info{font-size:15px;margin-top:4px}
 </style>
 </head>
 <body>
@@ -123,21 +130,30 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
         <video id="vid" playsinline muted autoplay></video>
         <div class="guide" aria-hidden="true"><i></i></div>
         <div class="focus-ring" id="focusRing" hidden></div>
-        <div class="paused-tag" id="pausedTag" hidden>หยุดชั่วคราว — กด “สแกนใบถัดไป”</div>
+        <canvas id="still" hidden></canvas>
       </div>
       <div class="cam-msg" id="camMsg">กำลังเปิดกล้อง…</div>
       <div class="camtools">
         <button class="tool" id="torchBtn" hidden aria-pressed="false">🔦 ไฟฉาย</button>
         <label class="zoom" id="zoomBox" hidden>🔍 ซูม <input type="range" id="zoom" aria-label="ซูม"></label>
-        <label class="switch"><input type="checkbox" id="oneByOne"> หยุดหลังสแกนทีละใบ</label>
       </div>
-      <button class="btn btn-primary btn-block big" id="nextBtn" hidden>▶ สแกนใบถัดไป</button>
+      <button class="btn btn-primary btn-block big" id="shotBtn">📸 จับภาพ</button>
+      <div class="confirm" id="confirmBox" hidden>
+        <div class="cf-label">อ่านได้</div>
+        <div class="cf-code" id="cfCode"></div>
+        <div class="cf-info" id="cfInfo"></div>
+        <div class="cf-info">โหมด: <b id="cfMode"></b> <span style="color:var(--muted)">(เปลี่ยนได้ที่ปุ่มด้านบน)</span></div>
+        <div class="row" style="margin-top:12px">
+          <button class="btn big" id="cfRetake">↺ ถ่ายใหม่</button>
+          <button class="btn btn-primary big" id="cfOk">✓ ยืนยันบันทึก</button>
+        </div>
+      </div>
       <button class="btn btn-block" id="camStart" hidden>📷 เปิดกล้อง</button>
     </div>
     <div class="queue" id="queueInfo" hidden></div>
     <div class="result" id="result" aria-live="assertive">
       <div class="ico">…</div>
-      <div><div class="r-title">เล็งกล้องไปที่ QR บนใบ Kanban</div><div class="r-msg" style="color:var(--muted)">บันทึกอัตโนมัติเมื่ออ่านได้ สแกนต่อเนื่องได้หลายใบ</div></div>
+      <div><div class="r-title">เล็งกล้องไปที่ QR บนใบ Kanban</div><div class="r-msg" style="color:var(--muted)">กด “📸 จับภาพ” ตรวจรหัส แล้วกด “ยืนยันบันทึก”</div></div>
     </div>
     <div class="row">
       <button class="btn" id="backBtn">↩ กลับไปแอป</button>
@@ -275,6 +291,7 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
   function setMode(m) {
     if (!MODE_LABEL[m]) m = 'OUT_PROD';
     S.mode = m; store.set('mode', m);
+    if (typeof updateConfirmMode === 'function') updateConfirmMode();
     document.querySelectorAll('.mode').forEach(function (b) {
       var on = b.getAttribute('data-mode') === m; b.classList.toggle('active', on); b.setAttribute('aria-checked', on);
     });
@@ -301,8 +318,8 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
       var src = $('#jsqr-src').textContent +
         '\nself.onmessage=function(e){var d=e.data,r=null;try{r=jsQR(new Uint8ClampedArray(d.buf),d.w,d.h,{inversionAttempts:"attemptBoth"});}catch(x){}self.postMessage({text:r?r.data:null});};';
       C.worker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
-      C.worker.onmessage = function (e) { C.busy = false; if (e.data && e.data.text) found(e.data.text); };
-      C.worker.onerror = function () { C.busy = false; };
+      C.worker.onmessage = function (e) { var r = C.resolveDecode; C.resolveDecode = null; if (r) r(e.data && e.data.text ? e.data.text : null); };
+      C.worker.onerror = function () { var r = C.resolveDecode; C.resolveDecode = null; if (r) r(null); };
     });
   }
   function camErr(e) {
@@ -353,8 +370,7 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
         focusContinuous();
         setupCaps();
         keepAwake();
-        $('#camMsg').textContent = 'กล้องพร้อม — เล็ง QR ให้อยู่ในกรอบ (แตะภาพเพื่อโฟกัส)';
-        loop();
+        $('#camMsg').textContent = 'กล้องพร้อม — เล็ง QR ให้อยู่ในกรอบ แล้วกด “จับภาพ” (แตะภาพเพื่อโฟกัส)';
         return listCameras();
       });
     }).catch(function (e) {
@@ -421,46 +437,6 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
     applyAdv(o).then(function () { setTimeout(focusContinuous, 1200); });
   });
 
-  // ---------- วนอ่าน QR ----------
-  var raf = window.requestAnimationFrame.bind(window);
-  function loop() {
-    var gen = C.gen;
-    var tick = function () {
-      if (gen !== C.gen) return;
-      if (C.stream && !S.hold && !C.busy && V.readyState >= 2 && Date.now() - C.lastTry >= 110) { C.lastTry = Date.now(); decodeFrame(); }
-      if (V.requestVideoFrameCallback) V.requestVideoFrameCallback(tick); else raf(tick);
-    };
-    tick();
-  }
-  function decodeFrame() {
-    var vw = V.videoWidth, vh = V.videoHeight;
-    if (!vw || !vh) return;
-    C.busy = true; C.n++;
-    if (C.detector) {
-      C.detector.detect(V).then(function (codes) {
-        C.busy = false;
-        if (codes && codes.length) found(codes[0].rawValue);
-      }).catch(function () { C.busy = false; });
-      return;
-    }
-    // jsQR: สลับอ่านเฉพาะกลางภาพ (ตรงกรอบ) กับทั้งภาพ ย่อขนาดให้เร็ว
-    var full = C.n % 3 === 0;
-    var side = Math.min(vw, vh) * 0.75;
-    var sx = full ? 0 : (vw - side) / 2, sy = full ? 0 : (vh - side) / 2, sw = full ? vw : side, sh = full ? vh : side;
-    var scale = Math.min(1, 800 / Math.max(sw, sh));
-    var w = Math.round(sw * scale), h = Math.round(sh * scale);
-    C.canvas.width = w; C.canvas.height = h;
-    try {
-      CTX.drawImage(V, sx, sy, sw, sh, 0, 0, w, h);
-      var img = CTX.getImageData(0, 0, w, h);
-      C.worker.postMessage({ buf: img.data.buffer, w: w, h: h }, [img.data.buffer]);
-    } catch (e) { C.busy = false; }
-  }
-  function found(text) {
-    if (S.hold) return;
-    onText(text);
-  }
-
   // หน้าจอไม่ดับระหว่างสแกน (จอดับ = กล้องดับ)
   function keepAwake() {
     if (!('wakeLock' in navigator) || wakeLock) return;
@@ -468,9 +444,9 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
   }
   function stopCam() { C.gen++; releaseStream(); }
   // หยุดชั่วคราว = หยุดอ่าน QR อย่างเดียว ภาพกล้องยังเล่นอยู่ (ไม่ค้างตอนกลับมาสแกนต่อ)
-  function pauseCam() { S.hold = true; $('#pausedTag').hidden = false; }
+  function pauseCam() { S.hold = true; }
   function resumeCam() {
-    S.hold = false; S.last.at = Date.now(); $('#pausedTag').hidden = true;
+    S.hold = false; unfreeze();
     if (!C.stream || !C.track || C.track.readyState === 'ended') startCam();
     else if (V.paused) V.play().catch(function () { startCam(); });
   }
@@ -490,30 +466,103 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
     if (Date.now() - C.wdAt > 4000) { C.wdAt = Date.now(); restartSoon('ภาพกล้องค้าง — กำลังเปิดใหม่ให้อัตโนมัติ…'); }
   }, 1000);
 
-  // ---------- หยุดหลังสแกนทีละใบ ----------
-  $('#oneByOne').checked = store.get('oneByOne') !== '0';
-  $('#oneByOne').addEventListener('change', function () {
-    store.set('oneByOne', this.checked ? '1' : '0');
-    if (!this.checked && !$('#nextBtn').hidden) nextCard();
-  });
-  function nextCard() { $('#nextBtn').hidden = true; resumeCam(); }
-  $('#nextBtn').addEventListener('click', nextCard);
+  // ---------- จับภาพ → อ่าน QR → แสดงผล → กดยืนยันจึงบันทึก ----------
+  var STILL = $('#still'), STX = STILL.getContext('2d');
+  var shotting = false, pendingCode = null;
+  /** อ่าน QR จากภาพบน canvas: Android ใช้ตัวอ่านของเครื่อง, อื่น ๆ ใช้ jsQR ใน worker */
+  function decodeCanvas(cv) {
+    if (C.detector) {
+      return C.detector.detect(cv).then(function (codes) { return codes && codes.length ? codes[0].rawValue : null; }).catch(function () { return null; });
+    }
+    return new Promise(function (resolve) {
+      var w = cv.width, h = cv.height, ctx = cv.getContext('2d', { willReadFrequently: true });
+      var img;
+      try { img = ctx.getImageData(0, 0, w, h); } catch (e) { resolve(null); return; }
+      C.resolveDecode = resolve;
+      C.worker.postMessage({ buf: img.data.buffer, w: w, h: h }, [img.data.buffer]);
+    });
+  }
+  /** ตัดภาพจากวิดีโอ: center = เฉพาะกรอบกลาง, ไม่งั้นทั้งภาพ ย่อไม่เกิน max px */
+  function grab(center, max) {
+    var vw = V.videoWidth, vh = V.videoHeight;
+    var side = Math.min(vw, vh) * 0.75;
+    var sx = center ? (vw - side) / 2 : 0, sy = center ? (vh - side) / 2 : 0, sw = center ? side : vw, sh = center ? side : vh;
+    var sc = Math.min(1, max / Math.max(sw, sh));
+    var cv = document.createElement('canvas');
+    cv.width = Math.round(sw * sc); cv.height = Math.round(sh * sc);
+    cv.getContext('2d', { willReadFrequently: true }).drawImage(V, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
+    return cv;
+  }
+  function freezeFrame() {
+    STILL.width = V.videoWidth; STILL.height = V.videoHeight;
+    STX.drawImage(V, 0, 0);
+    STILL.hidden = false; $('#reader').classList.add('frozen');
+  }
+  function unfreeze() { STILL.hidden = true; $('#reader').classList.remove('frozen'); }
+  /** กด "จับภาพ": ลองอ่านหลายเฟรมใน ~1.5 วินาที (เผื่อมือสั่น) แล้วหยุดภาพไว้ให้ตรวจ */
+  function shoot() {
+    if (shotting || S.hold) return;
+    if (!C.stream || V.readyState < 2 || !V.videoWidth) { $('#camMsg').textContent = 'กล้องยังไม่พร้อม — รอสักครู่แล้วกดอีกครั้ง'; return; }
+    shotting = true;
+    var btn = $('#shotBtn'); btn.disabled = true; btn.textContent = '⏳ กำลังอ่าน QR…';
+    freezeFrame();
+    var tries = 0, MAX = 6;
+    function attempt() {
+      tries++;
+      var cv = grab(tries % 2 === 1, tries % 2 === 1 ? 1000 : 1280);
+      return decodeCanvas(cv).then(function (text) {
+        if (text) return text;
+        if (tries >= MAX) return null;
+        return new Promise(function (r) { setTimeout(r, 200); }).then(function () { freezeFrame(); return attempt(); });
+      });
+    }
+    attempt().then(function (text) {
+      shotting = false; btn.disabled = false; btn.textContent = '📸 จับภาพ';
+      if (!text) {
+        unfreeze(); beep(false);
+        $('#camMsg').innerHTML = '<b>อ่าน QR ไม่ได้</b> — ให้ QR อยู่ในกรอบ ภาพชัด (แตะภาพเพื่อโฟกัส) แล้วกด “จับภาพ” อีกครั้ง';
+        return;
+      }
+      var t = String(text).trim();
+      var g = $('#reader'); g.classList.remove('hit'); void g.offsetWidth; g.classList.add('hit');
+      try { if (navigator.vibrate) navigator.vibrate(60); } catch (e) { }
+      var fields = parseAt(t);
+      if (fields) { showAtInfo(fields, t); return; }
+      showConfirm(t);
+    });
+  }
+  $('#shotBtn').addEventListener('click', shoot);
 
-  function onText(text) {
-    var t = String(text || '').trim();
-    if (!t || S.hold) return;
-    // QR เดิมยังอยู่หน้ากล้อง: ไม่ส่งซ้ำ จนกว่าจะเอาออกจากกล้องเกิน 3 วินาที
-    if (t === S.last.t && Date.now() - S.last.at < 3000) { S.last.at = Date.now(); return; }
-    S.last = { t: t, at: Date.now() };
-    var g = $('#reader'); g.classList.remove('hit'); void g.offsetWidth; g.classList.add('hit');
-    try { if (navigator.vibrate) navigator.vibrate(80); } catch (e) { }
-    var fields = parseAt(t);
-    if (fields) { showAtInfo(fields, t); return; }
-    if ($('#oneByOne').checked) { pauseCam(); $('#nextBtn').hidden = false; }
+  function describeCode(t) {
+    var m = /^(.+)-(\d{3})-(\d{3})(?:-R(\d+))?$/.exec(String(t).toUpperCase());
+    if (!m) return { ok: false, html: '<span style="color:var(--bad);font-weight:600">⚠ ไม่ใช่รูปแบบรหัสใบ Kanban — ถ้ายืนยัน ระบบจะปฏิเสธ</span>' };
+    return { ok: true, html: 'Part <b>' + esc(m[1]) + '</b> · ใบ <b>No. ' + Number(m[2]) + '/' + Number(m[3]) + '</b>' + (m[4] ? ' · <b style="color:var(--orange)">ใบทดแทน R' + m[4] + '</b>' : '') };
+  }
+  function showConfirm(t) {
+    pendingCode = t; S.hold = true;
+    $('#cfCode').textContent = t;
+    $('#cfInfo').innerHTML = describeCode(t).html;
+    updateConfirmMode();
+    $('#confirmBox').hidden = false; $('#shotBtn').hidden = true;
+    $('#camMsg').textContent = 'ตรวจรหัสและโหมด แล้วกด “ยืนยันบันทึก”';
+    beep(true);
+    $('#confirmBox').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+  function updateConfirmMode() { var el = $('#cfMode'); if (el) el.textContent = MODE_LABEL[S.mode]; }
+  function closeConfirm() {
+    pendingCode = null; $('#confirmBox').hidden = true; $('#shotBtn').hidden = false;
+    resumeCam();
+    $('#camMsg').textContent = 'กล้องพร้อม — เล็ง QR ให้อยู่ในกรอบ แล้วกด “จับภาพ”';
+  }
+  $('#cfRetake').addEventListener('click', closeConfirm);
+  $('#cfOk').addEventListener('click', function () {
+    if (!pendingCode) return;
+    var t = pendingCode;
     S.queue.push({ id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), code: t, mode: S.mode, firstAt: Date.now(), tries: 0 });
     saveQueue();
+    closeConfirm();
     next();
-  }
+  });
 
   // ---------- QR แบบ @ → แสดงข้อมูล ----------
   function parseAt(t) {
@@ -530,10 +579,10 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
       return '<dt>' + esc(f.label) + '</dt><dd' + (f.label === 'Part No.' || f.label === 'Part Name' ? ' style="font-weight:700;font-size:17px"' : '') + '>' + (f.value ? esc(f.value) : '-') + '</dd>';
     }).join('') + '</dl><div class="raw">' + esc(raw) + '</div>' +
       '<div class="note">QR นี้ไม่ใช่ใบ Kanban ของระบบ — แสดงข้อมูลอย่างเดียว ไม่บันทึกสถานะ</div>' +
-      '<button class="btn btn-primary btn-block" id="atNext">สแกนต่อ</button></div>';
+      '<button class="btn btn-primary btn-block" id="atNext">ปิด แล้วสแกนต่อ</button></div>';
     $('#modalRoot').appendChild(bg);
     $('#atNext').focus();
-    $('#atNext').addEventListener('click', function () { bg.remove(); S.last = { t: raw, at: Date.now() }; resumeCam(); });
+    $('#atNext').addEventListener('click', function () { bg.remove(); resumeCam(); });
   }
 
   // ---------- ส่งผลสแกนไปบันทึก (คิวเก็บในเครื่อง สัญญาณหลุดก็ไม่หาย ลองส่งใหม่ให้อัตโนมัติ) ----------
@@ -603,7 +652,7 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
       a.innerHTML = '<div style="font-size:60px">⚠</div><div class="t">' + esc(REASON_LABEL[r.reason] || 'คำเตือน') + '</div><div style="font-family:var(--mono);font-size:20px">' + esc(r.code) +
         '</div><div style="font-size:17px;max-width:520px">' + esc(r.message) + '</div><button class="btn">รับทราบ</button>';
       document.body.appendChild(a);
-      a.querySelector('button').addEventListener('click', function () { a.remove(); if ($('#nextBtn').hidden) resumeCam(); });
+      a.querySelector('button').addEventListener('click', function () { a.remove(); resumeCam(); });
     }
   }
 
