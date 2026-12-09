@@ -59,6 +59,15 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
 .alert{position:fixed;inset:0;z-index:60;background:rgba(150,20,20,.94);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;gap:12px}
 .alert .t{font-size:26px;font-weight:700}
 .alert .btn{background:#fff;color:var(--bad);border:0;min-width:160px}
+.camtools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+.tool{min-height:46px;border-radius:12px;border:2px solid var(--line);background:#f3f6fb;font-weight:700;padding:0 14px;cursor:pointer}
+.tool.on{background:#ffe9a8;border-color:#f0b400}
+.zoom{display:flex;align-items:center;gap:8px;flex:1;min-width:160px;font-weight:600}
+.zoom input{flex:1;height:32px}
+.switch{display:flex;align-items:center;gap:8px;font-weight:600;font-size:15px;min-height:46px;cursor:pointer}
+.switch input{width:22px;height:22px}
+.big{min-height:60px;font-size:18px}
+.queue{background:#fff4dc;color:#7a3e00;border-radius:12px;padding:10px 14px;font-size:14px;font-weight:600}
 </style>
 </head>
 <body>
@@ -100,8 +109,15 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
       <select class="field" id="camSel" hidden aria-label="เลือกกล้อง" style="margin-bottom:8px"></select>
       <div id="reader"></div>
       <div class="cam-msg" id="camMsg">กำลังเปิดกล้อง…</div>
+      <div class="camtools">
+        <button class="tool" id="torchBtn" hidden aria-pressed="false">🔦 ไฟฉาย</button>
+        <label class="zoom" id="zoomBox" hidden>🔍 ซูม <input type="range" id="zoom" aria-label="ซูม"></label>
+        <label class="switch"><input type="checkbox" id="oneByOne"> หยุดหลังสแกนทีละใบ</label>
+      </div>
+      <button class="btn btn-primary btn-block big" id="nextBtn" hidden>▶ สแกนใบถัดไป</button>
       <button class="btn btn-block" id="camStart" hidden>📷 เปิดกล้อง</button>
     </div>
+    <div class="queue" id="queueInfo" hidden></div>
     <div class="result" id="result" aria-live="assertive">
       <div class="ico">…</div>
       <div><div class="r-title">เล็งกล้องไปที่ QR บนใบ Kanban</div><div class="r-msg" style="color:var(--muted)">บันทึกอัตโนมัติเมื่ออ่านได้ สแกนต่อเนื่องได้หลายใบ</div></div>
@@ -143,11 +159,15 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
 
   var S = { api: store.get('api'), token: store.get('token'), user: null, mode: store.get('mode') || 'OUT_PROD',
-    queue: [], busy: false, last: { t: '', at: 0 }, hold: false, cam: null };
+    queue: [], busy: false, last: { t: '', at: 0 }, hold: false, cam: null, deviceId: '', ready: false };
+  try { S.queue = JSON.parse(store.get('queue') || '[]') || []; } catch (e) { S.queue = []; }
 
   function call(body) {
-    return fetch(S.api, { method: 'POST', body: JSON.stringify(body), redirect: 'follow' })
-      .then(function (r) { if (!r.ok) throw new Error('เซิร์ฟเวอร์ตอบกลับ ' + r.status); return r.json(); })
+    var ctl = window.AbortController ? new AbortController() : null;
+    var tm = ctl ? setTimeout(function () { ctl.abort(); }, 25000) : null;
+    return fetch(S.api, { method: 'POST', body: JSON.stringify(body), redirect: 'follow', signal: ctl ? ctl.signal : undefined })
+      .catch(function () { var e = new Error('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้'); e.net = true; throw e; })
+      .then(function (r) { if (tm) clearTimeout(tm); if (!r.ok) { var e = new Error('เซิร์ฟเวอร์ตอบกลับ ' + r.status); e.net = r.status >= 500 || r.status === 429; throw e; } return r.json(); })
       .then(function (j) { if (!j.ok) throw new Error(j.error || 'ผิดพลาด'); return j.data; });
   }
   function errText(e) { return String(e && e.message || e).replace(/^(Exception|Error):\s*/, ''); }
@@ -200,11 +220,13 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
       show('#apiBox'); $('#apiUrl').value = S.api || ''; $('#apiErr').textContent = 'เชื่อมต่อไม่ได้: ' + errText(e);
     });
   }
-  function showLogin() { stopCam(); show('#loginBox'); setTimeout(function () { $('#lgUser').focus(); }, 50); }
+  function showLogin() { S.ready = false; stopCam(); show('#loginBox'); setTimeout(function () { $('#lgUser').focus(); }, 50); }
   function guestMode() { S.user = null; setWho(); startScanning(); }
   function startScanning() {
     $('#logoutBtn').hidden = !S.user;
+    S.ready = true;
     show('#scanBox'); setMode(S.mode); startCam();
+    next(); // ส่งใบที่ค้างจากครั้งก่อน (ถ้ามี)
   }
   $('#apiSave').addEventListener('click', function () {
     var v = $('#apiUrl').value.trim();
@@ -242,7 +264,14 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
   document.querySelectorAll('.mode').forEach(function (b) { b.addEventListener('click', function () { setMode(b.getAttribute('data-mode')); }); });
 
   // ---------- กล้อง ----------
-  var CFG = { fps: 10, qrbox: function (w, h) { var s = Math.floor(Math.min(w, h) * .72); return { width: s, height: s }; } };
+  // ใช้ตัวอ่าน QR ของเครื่อง (BarcodeDetector) ถ้ามี — Android อ่านเร็วและแม่นขึ้นมาก, iPhone ใช้ตัวอ่านปกติ
+  var CFG = { fps: 15, disableFlip: true,
+    qrbox: function (w, h) { var s = Math.floor(Math.min(w, h) * .8); return { width: s, height: s }; } };
+  var camStarting = false, camGen = 0, wd = { t: -1, at: 0 }, wakeLock = null;
+  function newCam() {
+    return new Html5Qrcode('reader', { verbose: false, formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
+      experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
+  }
   function camErr(e) {
     var s = errText(e);
     if (/NotFound|Requested device not found/i.test(s)) return 'ไม่พบกล้องในเครื่องนี้';
@@ -250,44 +279,139 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
     if (/NotReadable|TrackStart|Could not start/i.test(s)) return 'กล้องถูกแอปอื่นใช้อยู่ — ปิดแอปนั้นแล้วกด “เปิดกล้อง”';
     return s;
   }
+  /** เปิดกล้อง: ลองความละเอียดสูง (QR เล็กก็อ่านได้) → ค่าปกติ → ไล่กล้องทุกตัว */
   function startCam(deviceId) {
-    if (!window.Html5Qrcode) { $('#camMsg').innerHTML = '<b>โหลดตัวอ่าน QR ไม่สำเร็จ</b> ตรวจอินเทอร์เน็ตแล้วรีเฟรช'; return; }
+    if (!window.Html5Qrcode) { $('#camMsg').innerHTML = '<b>โหลดตัวอ่าน QR ไม่สำเร็จ</b> ตรวจอินเทอร์เน็ตแล้วรีเฟรช'; return Promise.resolve(); }
+    if (camStarting) return Promise.resolve();
+    camStarting = true;
+    var gen = ++camGen;
+    if (deviceId) { S.deviceId = deviceId; store.set('cam', deviceId); }
+    var dev = S.deviceId || store.get('cam') || '';
     $('#camMsg').textContent = 'กำลังเปิดกล้อง…'; $('#camStart').hidden = true;
     var prev = S.cam ? S.cam.stop().catch(function () { }) : Promise.resolve();
-    prev.then(function () {
-      if (!S.cam) S.cam = new Html5Qrcode('reader', { verbose: false, formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE] });
-      if (deviceId) return S.cam.start(deviceId, CFG, onText, function () { });
-      return S.cam.start({ facingMode: 'environment' }, CFG, onText, function () { }).catch(function () {
-        return Html5Qrcode.getCameras().then(function (list) {
-          if (!list || !list.length) throw new Error('NotFoundError');
-          var back = list.filter(function (c) { return /back|rear|environment|หลัง/i.test(c.label || ''); })[0] || list[list.length - 1];
-          return S.cam.start(back.id, CFG, onText, function () { });
+    return prev.then(function () {
+      if (S.cam) { try { S.cam.clear(); } catch (e) { } }
+      S.cam = newCam();
+      var base = dev ? { deviceId: { exact: dev } } : { facingMode: 'environment' };
+      var hi = Object.assign({}, CFG, { videoConstraints: Object.assign({ width: { ideal: 1280 }, height: { ideal: 720 } }, base) });
+      return S.cam.start(base, hi, onText, function () { })
+        .catch(function () { return S.cam.start(base, CFG, onText, function () { }); })
+        .catch(function () {
+          return Html5Qrcode.getCameras().then(function (list) {
+            if (!list || !list.length) throw new Error('NotFoundError');
+            var back = list.filter(function (c) { return /back|rear|environment|หลัง/i.test(c.label || ''); })[0] || list[list.length - 1];
+            S.deviceId = back.id; store.set('cam', back.id);
+            return S.cam.start(back.id, CFG, onText, function () { });
+          });
         });
-      });
     }).then(function () {
-      $('#camMsg').textContent = 'กล้องพร้อม — เล็งไปที่ QR ได้เลย';
+      if (gen !== camGen) return;
+      wd = { t: -1, at: Date.now() };
+      $('#camMsg').textContent = 'กล้องพร้อม — เล็งไปที่ QR ได้เลย (แตะภาพเพื่อโฟกัสใหม่)';
+      setupCaps();
+      keepAwake();
+      if (S.hold) { try { S.cam.pause(true); } catch (e) { } }
       return Html5Qrcode.getCameras().then(function (list) {
-        if (!list || list.length < 2) return;
-        var sel = $('#camSel'), cur = '';
+        var sel = $('#camSel');
+        if (!list || list.length < 2) { sel.hidden = true; return; }
+        var cur = '';
         try { cur = S.cam.getRunningTrackSettings().deviceId || ''; } catch (e) { }
         sel.innerHTML = list.map(function (c, i) { return '<option value="' + esc(c.id) + '">' + esc(c.label || 'กล้อง ' + (i + 1)) + '</option>'; }).join('');
         if (cur) sel.value = cur;
         sel.hidden = false;
       }).catch(function () { });
     }).catch(function (e) {
+      if (/deviceId|Overconstrained/i.test(errText(e)) && dev) { S.deviceId = ''; store.set('cam', null); camStarting = false; return startCam(); }
       $('#camMsg').innerHTML = '<b>เปิดกล้องไม่ได้:</b> ' + esc(camErr(e));
       $('#camStart').hidden = false;
       if (S.cam) { try { S.cam.clear(); } catch (x) { } S.cam = null; }
-    });
+    }).then(function () { camStarting = false; });
   }
-  function stopCam() { if (S.cam) { var c = S.cam; S.cam = null; c.stop().then(function () { c.clear(); }).catch(function () { }); } }
-  function pauseCam() { S.hold = true; if (S.cam) try { S.cam.pause(true); } catch (e) { } }
-  function resumeCam() { S.hold = false; S.last.at = Date.now(); if (S.cam) try { S.cam.resume(); } catch (e) { } }
+  /** โฟกัสอัตโนมัติต่อเนื่อง + ไฟฉาย + ซูม (เฉพาะเครื่องที่รองรับ) */
+  function setupCaps() {
+    if (!S.cam) return;
+    S.cam.applyVideoConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(function () { });
+    var caps = null;
+    try { caps = S.cam.getRunningTrackCameraCapabilities(); } catch (e) { }
+    var torch = caps && caps.torchFeature(), zoom = caps && caps.zoomFeature();
+    var tb = $('#torchBtn');
+    tb.hidden = !(torch && torch.isSupported());
+    tb.classList.remove('on'); tb.setAttribute('aria-pressed', 'false'); S.torch = false;
+    var zb = $('#zoomBox'), zi = $('#zoom');
+    if (zoom && zoom.isSupported() && zoom.max() > zoom.min()) {
+      zi.min = zoom.min(); zi.max = Math.min(zoom.max(), Math.max(zoom.min() + 1, 5)); zi.step = zoom.step() || 0.1;
+      zi.value = zoom.value() || zoom.min();
+      zb.hidden = false;
+      var saved = Number(store.get('zoom'));
+      if (saved && saved >= zoom.min() && saved <= zoom.max()) { zi.value = saved; zoom.apply(saved).catch(function () { }); }
+    } else zb.hidden = true;
+  }
+  $('#torchBtn').addEventListener('click', function () {
+    if (!S.cam) return;
+    var b = this, f;
+    try { f = S.cam.getRunningTrackCameraCapabilities().torchFeature(); } catch (e) { return; }
+    var want = !S.torch;
+    f.apply(want).then(function () {
+      S.torch = want; b.classList.toggle('on', want); b.setAttribute('aria-pressed', want ? 'true' : 'false');
+    }).catch(function () { b.hidden = true; });
+  });
+  $('#zoom').addEventListener('input', function () {
+    if (!S.cam) return;
+    var v = Number(this.value);
+    try { S.cam.getRunningTrackCameraCapabilities().zoomFeature().apply(v).catch(function () { }); store.set('zoom', String(v)); } catch (e) { }
+  });
+  // แตะภาพเพื่อโฟกัสใหม่
+  $('#reader').addEventListener('click', function () {
+    if (!S.cam || S.hold) return;
+    S.cam.applyVideoConstraints({ advanced: [{ focusMode: 'single-shot' }] })
+      .catch(function () { })
+      .then(function () { setTimeout(function () { if (S.cam) S.cam.applyVideoConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(function () { }); }, 800); });
+  });
+  // หน้าจอไม่ดับระหว่างสแกน (จอดับ = กล้องดับ)
+  function keepAwake() {
+    if (!('wakeLock' in navigator) || wakeLock) return;
+    navigator.wakeLock.request('screen').then(function (w) { wakeLock = w; w.addEventListener('release', function () { wakeLock = null; }); }).catch(function () { });
+  }
+  function stopCam() { camGen++; if (S.cam) { var c = S.cam; S.cam = null; c.stop().then(function () { c.clear(); }).catch(function () { }); } }
+  function pauseCam() {
+    S.hold = true;
+    if (S.cam) try { S.cam.pause(true); } catch (e) { }
+    // แปลป้าย "Scanner paused" ของไลบรารีเป็นภาษาไทย
+    document.querySelectorAll('#reader div').forEach(function (d) { if (d.textContent === 'Scanner paused') d.textContent = 'หยุดชั่วคราว'; });
+  }
+  function resumeCam() {
+    S.hold = false; S.last.at = Date.now(); wd = { t: -1, at: Date.now() };
+    if (!S.cam) { startCam(); return; }
+    try { S.cam.resume(); } catch (e) { startCam(); }
+  }
   $('#camStart').addEventListener('click', function () { startCam(); });
   $('#camSel').addEventListener('change', function () { startCam(this.value); });
   document.addEventListener('visibilitychange', function () {
-    if (document.hidden) stopCam(); else if (S.user && !$('#scanBox').hidden) startCam();
+    if (document.hidden) { stopCam(); return; }
+    if (S.ready) { startCam(); keepAwake(); }
   });
+  window.addEventListener('pageshow', function (e) { if (e.persisted && S.ready) startCam(); });
+  // เฝ้าดูกล้อง: ภาพค้าง/ดับเกิน 5 วินาที → เปิดใหม่ให้อัตโนมัติ
+  setInterval(function () {
+    if (!S.ready || !S.cam || S.hold || camStarting || document.hidden) return;
+    var v = document.querySelector('#reader video');
+    var tr = v && v.srcObject && v.srcObject.getVideoTracks && v.srcObject.getVideoTracks()[0];
+    var dead = !v || (tr && tr.readyState === 'ended');
+    if (!dead && v.currentTime !== wd.t) { wd = { t: v.currentTime, at: Date.now() }; return; }
+    if (dead || Date.now() - wd.at > 5000) {
+      $('#camMsg').textContent = 'กล้องค้าง — กำลังเปิดใหม่ให้อัตโนมัติ…';
+      startCam();
+    }
+  }, 2000);
+
+  // ---------- หยุดหลังสแกนทีละใบ ----------
+  $('#oneByOne').checked = store.get('oneByOne') !== '0';
+  $('#oneByOne').addEventListener('change', function () {
+    store.set('oneByOne', this.checked ? '1' : '0');
+    if (!this.checked && !$('#nextBtn').hidden) nextCard();
+  });
+  function nextCard() { $('#nextBtn').hidden = true; resumeCam(); }
+  $('#nextBtn').addEventListener('click', nextCard);
 
   function onText(text) {
     var t = String(text || '').trim();
@@ -298,7 +422,9 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
     if (navigator.vibrate) navigator.vibrate(80);
     var fields = parseAt(t);
     if (fields) { showAtInfo(fields, t); return; }
-    S.queue.push({ code: t, mode: S.mode });
+    if ($('#oneByOne').checked) { pauseCam(); $('#nextBtn').hidden = false; }
+    S.queue.push({ id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), code: t, mode: S.mode, firstAt: Date.now(), tries: 0 });
+    saveQueue();
     next();
   }
 
@@ -323,20 +449,55 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
     $('#atNext').addEventListener('click', function () { bg.remove(); S.last = { t: raw, at: Date.now() }; resumeCam(); });
   }
 
-  // ---------- ส่งผลสแกนไปบันทึก ----------
+  // ---------- ส่งผลสแกนไปบันทึก (คิวเก็บในเครื่อง สัญญาณหลุดก็ไม่หาย ลองส่งใหม่ให้อัตโนมัติ) ----------
+  var retryTimer = null;
+  function saveQueue() { store.set('queue', S.queue.length ? JSON.stringify(S.queue) : null); showQueue(); }
+  function showQueue(msg) {
+    var q = $('#queueInfo'), n = S.queue.length - (S.busy ? 1 : 0);
+    if (msg) { q.textContent = msg; q.hidden = false; return; }
+    q.hidden = n <= 0;
+    if (n > 0) q.textContent = 'รอบันทึกอีก ' + n + ' ใบ';
+  }
+  function isTransient(e) {
+    return e && (e.net || /ระบบกำลังบันทึกจากเครื่องอื่น|Service invoked too many times|timed out|Exceeded/i.test(errText(e)));
+  }
+  /** ส่งซ้ำหลังสัญญาณหลุด: ถ้าเซิร์ฟเวอร์ตอบว่าซ้ำ แต่ใบเปลี่ยนสถานะตั้งแต่ครั้งแรกที่ยิง = บันทึกสำเร็จไปแล้ว */
+  function confirmEarlier(job, r) {
+    if (!job.tries || r.ok || !r.card || !/ALREADY_OUT|ALREADY_IN|DUPLICATE_FAST/.test(r.reason)) return false;
+    var c = r.card, since = job.firstAt - 5000;
+    if (job.mode === 'IN') return c.status === 'PC' && c.inAt >= since;
+    var dest = job.mode === 'OUT_PROD' ? 'PROD' : 'PLATING';
+    return c.status === dest && c.outAt >= since;
+  }
   function next() {
-    if (S.busy || !S.queue.length) return;
+    if (S.busy || !S.queue.length || retryTimer) { showQueue(); return; }
     S.busy = true;
-    var job = S.queue.shift();
+    var job = S.queue[0];
     pending(job);
     call({ action: 'scan', token: S.token, code: job.code, mode: job.mode }).then(function (r) {
+      if (confirmEarlier(job, r)) r = { ok: true, reason: 'OK', mode: job.mode, code: r.code, card: r.card, time: r.time, message: 'บันทึกแล้ว (ยืนยันจากการส่งครั้งก่อนที่สัญญาณหลุด)' };
+      S.queue.shift(); saveQueue();
       result(r);
     }).catch(function (e) {
       var m = errText(e);
-      if (/SESSION_EXPIRED|LOGIN_REQUIRED/.test(m)) { S.queue = []; S.noLogin = false; S.token = null; store.set('token', null); S.user = null; setWho(); showLogin(); $('#lgErr').textContent = 'ต้องเข้าสู่ระบบก่อน แล้วสแกนอีกครั้ง'; return; }
+      if (/SESSION_EXPIRED|LOGIN_REQUIRED/.test(m)) {
+        S.noLogin = false; S.token = null; store.set('token', null); S.user = null; setWho(); showLogin();
+        $('#lgErr').textContent = 'ต้องเข้าสู่ระบบก่อน — ใบที่ค้างอยู่จะส่งต่อให้หลังเข้าสู่ระบบ'; return;
+      }
+      if (isTransient(e) && job.tries < 8) {
+        job.tries++; saveQueue();
+        var wait = Math.min(30, 3 * Math.pow(2, job.tries - 1));
+        showQueue('สัญญาณไม่ดี — รอบันทึก ' + S.queue.length + ' ใบ จะลองส่งใหม่ใน ' + wait + ' วินาที (ไม่ต้องสแกนซ้ำ)');
+        retryTimer = setTimeout(function () { retryTimer = null; next(); }, wait * 1000);
+        return;
+      }
+      S.queue.shift(); saveQueue();
       result({ ok: false, reason: 'ERROR', code: job.code, mode: job.mode, time: Date.now(), message: 'บันทึกไม่สำเร็จ: ' + m + ' — กรุณาสแกนใหม่' });
     }).then(function () { S.busy = false; next(); });
   }
+  window.addEventListener('online', function () { if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; } next(); });
+  // ปลุกเซิร์ฟเวอร์ไว้ตลอด (Apps Script ที่ไม่ได้ใช้นาน ๆ ตอบช้าในครั้งแรก)
+  setInterval(function () { if (S.api && S.ready && !document.hidden) call({ action: 'config' }).catch(function () { }); }, 4 * 60 * 1000);
   function pending(job) {
     $('#result').className = 'result';
     $('#result').innerHTML = '<div class="ico">…</div><div><div class="r-title">กำลังบันทึก…</div><div class="r-code">' + esc(job.code) + '</div><div class="r-msg">' + esc(MODE_LABEL[job.mode]) + '</div></div>';
@@ -355,7 +516,7 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
       a.innerHTML = '<div style="font-size:60px">⚠</div><div class="t">' + esc(REASON_LABEL[r.reason] || 'คำเตือน') + '</div><div style="font-family:var(--mono);font-size:20px">' + esc(r.code) +
         '</div><div style="font-size:17px;max-width:520px">' + esc(r.message) + '</div><button class="btn">รับทราบ</button>';
       document.body.appendChild(a);
-      a.querySelector('button').addEventListener('click', function () { a.remove(); resumeCam(); });
+      a.querySelector('button').addEventListener('click', function () { a.remove(); if ($('#nextBtn').hidden) resumeCam(); });
     }
   }
 
