@@ -137,14 +137,14 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
         <button class="tool" id="torchBtn" hidden aria-pressed="false">🔦 ไฟฉาย</button>
         <label class="zoom" id="zoomBox" hidden>🔍 ซูม <input type="range" id="zoom" aria-label="ซูม"></label>
       </div>
-      <button class="btn btn-primary btn-block big" id="shotBtn">📸 จับภาพ</button>
+      <button class="btn btn-primary btn-block big" id="shotBtn" hidden>📸 จับภาพ</button>
       <div class="confirm" id="confirmBox" hidden>
         <div class="cf-label">อ่านได้</div>
         <div class="cf-code" id="cfCode"></div>
         <div class="cf-info" id="cfInfo"></div>
         <div class="cf-info">โหมด: <b id="cfMode"></b> <span style="color:var(--muted)">(เปลี่ยนได้ที่ปุ่มด้านบน)</span></div>
         <div class="row" style="margin-top:12px">
-          <button class="btn big" id="cfRetake">↺ ถ่ายใหม่</button>
+          <button class="btn big" id="cfRetake">✕ ยกเลิก</button>
           <button class="btn btn-primary big" id="cfOk">✓ ยืนยันบันทึก</button>
         </div>
       </div>
@@ -153,7 +153,7 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
     <div class="queue" id="queueInfo" hidden></div>
     <div class="result" id="result" aria-live="assertive">
       <div class="ico">…</div>
-      <div><div class="r-title">เล็งกล้องไปที่ QR บนใบ Kanban</div><div class="r-msg" style="color:var(--muted)">กด “📸 จับภาพ” ตรวจรหัส แล้วกด “ยืนยันบันทึก”</div></div>
+      <div><div class="r-title">เล็งกล้องไปที่ QR บนใบ Kanban</div><div class="r-msg" style="color:var(--muted)">อ่านได้แล้วภาพจะหยุด ตรวจรหัสแล้วกด ✓ ยืนยันบันทึก</div></div>
     </div>
     <div class="row">
       <button class="btn" id="backBtn">↩ กลับไปแอป</button>
@@ -370,7 +370,8 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
         focusContinuous();
         setupCaps();
         keepAwake();
-        $('#camMsg').textContent = 'กล้องพร้อม — เล็ง QR ให้อยู่ในกรอบ แล้วกด “จับภาพ” (แตะภาพเพื่อโฟกัส)';
+        $('#camMsg').textContent = 'กล้องพร้อม — เล็ง QR ให้อยู่ในกรอบ อ่านได้แล้วจะให้กดยืนยันก่อนบันทึก (แตะภาพเพื่อโฟกัส)';
+        autoLoop();
         return listCameras();
       });
     }).catch(function (e) {
@@ -533,6 +534,36 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
   }
   $('#shotBtn').addEventListener('click', shoot);
 
+  // ---------- อ่านอัตโนมัติ: เจอ QR แล้วหยุดภาพไว้ ให้กดยืนยันก่อนบันทึก (ไม่บันทึกเอง) ----------
+  var autoBusy = false, autoN = 0, autoAt = 0, lastSeen = { t: '', at: 0 };
+  function autoLoop() {
+    var gen = C.gen;
+    var tick = function () {
+      if (gen !== C.gen) return;
+      if (C.stream && !S.hold && !shotting && !autoBusy && !pendingCode && V.readyState >= 2 && V.videoWidth && Date.now() - autoAt >= 120) {
+        autoAt = Date.now(); autoBusy = true; autoN++;
+        var center = autoN % 3 !== 0;
+        var cv = grab(center, center ? 900 : 1280);
+        decodeCanvas(cv).then(function (text) {
+          autoBusy = false;
+          if (!text || S.hold || pendingCode || gen !== C.gen) return;
+          var t = String(text).trim();
+          if (!t) return;
+          if (t === lastSeen.t && Date.now() - lastSeen.at < 3000) { lastSeen.at = Date.now(); return; }
+          lastSeen = { t: t, at: Date.now() };
+          freezeFrame();
+          var g = $('#reader'); g.classList.remove('hit'); void g.offsetWidth; g.classList.add('hit');
+          try { if (navigator.vibrate) navigator.vibrate(60); } catch (e) { }
+          var fields = parseAt(t);
+          if (fields) { showAtInfo(fields, t); return; }
+          showConfirm(t);
+        }, function () { autoBusy = false; });
+      }
+      if (V.requestVideoFrameCallback) V.requestVideoFrameCallback(tick); else requestAnimationFrame(tick);
+    };
+    tick();
+  }
+
   function describeCode(t) {
     var m = /^(.+)-(\d{3})-(\d{3})(?:-R(\d+))?$/.exec(String(t).toUpperCase());
     if (!m) return { ok: false, html: '<span style="color:var(--bad);font-weight:600">⚠ ไม่ใช่รูปแบบรหัสใบ Kanban — ถ้ายืนยัน ระบบจะปฏิเสธ</span>' };
@@ -543,16 +574,18 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
     $('#cfCode').textContent = t;
     $('#cfInfo').innerHTML = describeCode(t).html;
     updateConfirmMode();
-    $('#confirmBox').hidden = false; $('#shotBtn').hidden = true;
+    $('#confirmBox').hidden = false;
     $('#camMsg').textContent = 'ตรวจรหัสและโหมด แล้วกด “ยืนยันบันทึก”';
     beep(true);
     $('#confirmBox').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
   function updateConfirmMode() { var el = $('#cfMode'); if (el) el.textContent = MODE_LABEL[S.mode]; }
   function closeConfirm() {
-    pendingCode = null; $('#confirmBox').hidden = true; $('#shotBtn').hidden = false;
+    var t = pendingCode;
+    pendingCode = null; $('#confirmBox').hidden = true;
+    lastSeen = { t: t || '', at: Date.now() }; // QR เดิมยังอยู่หน้ากล้อง จะไม่ถามซ้ำจนกว่าจะเอาออกเกิน 3 วินาที
     resumeCam();
-    $('#camMsg').textContent = 'กล้องพร้อม — เล็ง QR ให้อยู่ในกรอบ แล้วกด “จับภาพ”';
+    $('#camMsg').textContent = 'กล้องพร้อม — เล็ง QR ใบถัดไปให้อยู่ในกรอบ';
   }
   $('#cfRetake').addEventListener('click', closeConfirm);
   $('#cfOk').addEventListener('click', function () {
@@ -582,7 +615,7 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
       '<button class="btn btn-primary btn-block" id="atNext">ปิด แล้วสแกนต่อ</button></div>';
     $('#modalRoot').appendChild(bg);
     $('#atNext').focus();
-    $('#atNext').addEventListener('click', function () { bg.remove(); resumeCam(); });
+    $('#atNext').addEventListener('click', function () { bg.remove(); lastSeen = { t: raw, at: Date.now() }; resumeCam(); });
   }
 
   // ---------- ส่งผลสแกนไปบันทึก (คิวเก็บในเครื่อง สัญญาณหลุดก็ไม่หาย ลองส่งใหม่ให้อัตโนมัติ) ----------
@@ -652,7 +685,7 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
       a.innerHTML = '<div style="font-size:60px">⚠</div><div class="t">' + esc(REASON_LABEL[r.reason] || 'คำเตือน') + '</div><div style="font-family:var(--mono);font-size:20px">' + esc(r.code) +
         '</div><div style="font-size:17px;max-width:520px">' + esc(r.message) + '</div><button class="btn">รับทราบ</button>';
       document.body.appendChild(a);
-      a.querySelector('button').addEventListener('click', function () { a.remove(); resumeCam(); });
+      a.querySelector('button').addEventListener('click', function () { a.remove(); if (!pendingCode) resumeCam(); });
     }
   }
 
