@@ -32,6 +32,9 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
 .btn-block{width:100%;margin-top:12px}
 .err{color:var(--bad);font-weight:600;min-height:22px;margin-top:8px;font-size:14px}
 .modes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.flowtabs{display:flex;gap:6px;background:#e3e8f0;border-radius:12px;padding:4px}
+.ftab{flex:1;min-height:42px;border:0;border-radius:9px;background:transparent;font-weight:700;color:var(--muted);cursor:pointer}
+.ftab.active{background:#fff;color:var(--navy);box-shadow:0 1px 4px rgba(0,0,0,.12)}
 .mode{min-height:60px;border-radius:12px;border:2px solid var(--line);background:#f3f6fb;font-weight:700;cursor:pointer;line-height:1.2;padding:4px}
 .mode small{display:block;font-weight:500;font-size:13px;color:var(--muted)}
 .mode.active{background:var(--navy);border-color:var(--navy);color:#fff}
@@ -119,10 +122,11 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
 
   <!-- สแกน -->
   <section id="scanBox" hidden style="display:flex;flex-direction:column;gap:12px">
+    <div class="flowtabs" role="tablist" aria-label="เลือก Flow">
+      <button class="ftab" data-flow="STD" role="tab">มาตรฐาน</button>
+      <button class="ftab" data-flow="RFE" role="tab">Robot Foot Engine</button>
+    </div>
     <div class="modes" role="radiogroup" aria-label="โหมดสแกน">
-      <button class="mode" data-mode="OUT_PROD" role="radio">ออก →<small>ฝ่ายผลิต</small></button>
-      <button class="mode" data-mode="OUT_PLATING" role="radio">ออก →<small>โรงชุบ</small></button>
-      <button class="mode" data-mode="IN" role="radio">เข้า<small>รับคืน</small></button>
     </div>
     <div class="card" style="padding:10px">
       <select class="field" id="camSel" hidden aria-label="เลือกกล้อง" style="margin-bottom:8px"></select>
@@ -168,10 +172,16 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
 <script>
 (function () {
   'use strict';
-  var MODE_LABEL = { OUT_PROD: 'ออก → ฝ่ายผลิต', OUT_PLATING: 'ออก → โรงชุบ', IN: 'เข้า (รับคืน)' };
+  var MODE_LABEL = { OUT_PROD: 'ออก → ฝ่ายผลิต', OUT_PLATING: 'ออก → โรงชุบ', IN: 'เข้า (รับคืน)',
+    PD_OUT: 'PD ยิงออก', PC_OUT: 'PC ยิงออก', PC_IN: 'PC รับเข้า', QC_IN: 'QC รับเข้า', FG_IN: 'FG รับเข้า', FG_OUT: 'FG รับออก' };
+  var MODE_BTN = { OUT_PROD: ['ออก →', 'ฝ่ายผลิต'], OUT_PLATING: ['ออก →', 'โรงชุบ'], IN: ['เข้า', 'รับคืน'],
+    PD_OUT: ['PD', 'ยิงออก'], PC_OUT: ['PC', 'ยิงออก'], PC_IN: ['PC', 'รับเข้า'], QC_IN: ['QC', 'รับเข้า'], FG_IN: ['FG', 'รับเข้า'], FG_OUT: ['FG', 'รับออก'] };
+  // Flow: STD = แบบเดิม, RFE = Robot Foot Engine (ชุด 1: PD/PC, ชุด 2: QC/FG)
+  var FLOW_MODES = { STD: ['OUT_PROD', 'OUT_PLATING', 'IN'], RFE: ['PD_OUT', 'PC_OUT', 'PC_IN', 'QC_IN', 'FG_IN', 'FG_OUT'] };
+  function flowOfMode(m) { return FLOW_MODES.RFE.indexOf(m) >= 0 ? 'RFE' : 'STD'; }
   var REASON_LABEL = { OK: 'สำเร็จ', BAD_FORMAT: 'รูปแบบรหัสผิด', THAI_KEYBOARD: 'แป้นพิมพ์ภาษาไทย', BAD_MODE: 'โหมดผิด',
     DUPLICATE_FAST: 'สแกนซ้ำเร็วเกินไป', NOT_FOUND: 'ไม่พบใบ', OLD_REVISION: 'ใบเก่าที่ถูกแทนแล้ว', LOST: 'ใบถูกปิดแล้ว',
-    NOT_SENT: 'ยังไม่เคยส่งออก', ALREADY_OUT: 'ส่งออกซ้ำ', ALREADY_IN: 'รับคืนซ้ำ', ERROR: 'ข้อผิดพลาด' };
+    NOT_SENT: 'ยังไม่เคยส่งออก', ALREADY_OUT: 'ส่งออกซ้ำ', ALREADY_IN: 'รับคืนซ้ำ', ERROR: 'ข้อผิดพลาด' , WRONG_STEP: 'ข้ามขั้น / ยังไม่ถึงขั้นนี้', ALREADY_DONE: 'ทำขั้นนี้ไปแล้ว', WRONG_SET: 'โหมดไม่ตรงกับใบ' };
   // ชื่อช่องของ QR แบบคั่นด้วย @ (ให้ตรงกับ AT_QR_FIELDS ใน App.html)
   var AT_QR_FIELDS = ['Part No.', "Q'TY/BOX", 'หน่วยบรรจุ', 'เลขที่กล่อง', 'รุ่น / โมเดล', 'PD process', 'Next process', 'รหัส', 'รหัสผู้ผลิต / ที่เก็บ', 'Part Name'];
 
@@ -290,13 +300,24 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
   // ---------- โหมด ----------
   function setMode(m) {
     if (!MODE_LABEL[m]) m = 'OUT_PROD';
+    if (!document.querySelector('.modes .mode[data-mode="' + m + '"]')) renderModes(flowOfMode(m));
     S.mode = m; store.set('mode', m);
     if (typeof updateConfirmMode === 'function') updateConfirmMode();
     document.querySelectorAll('.mode').forEach(function (b) {
       var on = b.getAttribute('data-mode') === m; b.classList.toggle('active', on); b.setAttribute('aria-checked', on);
     });
   }
-  document.querySelectorAll('.mode').forEach(function (b) { b.addEventListener('click', function () { setMode(b.getAttribute('data-mode')); }); });
+  /** แสดงปุ่มโหมดตาม Flow ที่เลือก */
+  function renderModes(flow) {
+    var modes = FLOW_MODES[flow] || FLOW_MODES.STD;
+    $('.modes').innerHTML = modes.map(function (k) { return '<button class="mode" data-mode="' + k + '" role="radio">' + MODE_BTN[k][0] + '<small>' + MODE_BTN[k][1] + '</small></button>'; }).join('');
+    document.querySelectorAll('.ftab').forEach(function (b) { var on = b.getAttribute('data-flow') === flow; b.classList.toggle('active', on); b.setAttribute('aria-selected', on); });
+    store.set('flow', flow);
+  }
+  $('.modes').addEventListener('click', function (e) { var b = e.target.closest('.mode'); if (b) setMode(b.getAttribute('data-mode')); });
+  document.querySelectorAll('.ftab').forEach(function (b) {
+    b.addEventListener('click', function () { var f = b.getAttribute('data-flow'); renderModes(f); setMode(FLOW_MODES[f][0]); });
+  });
 
   // ---------- กล้อง (เขียนเอง ไม่ใช้ไลบรารี) ----------
   // หลักการแบบแอปสแกนจ่ายเงิน: วิดีโอเล่นตลอด ไม่หยุด, การอ่าน QR แยกออกไปไม่ให้ภาพค้าง
