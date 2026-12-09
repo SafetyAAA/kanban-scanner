@@ -135,6 +135,8 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
       </select>
     </div>
     <div class="dept-note" id="deptNote" hidden></div>
+    <div class="dept-note" id="roleNote" hidden></div>
+    <div class="deptbar" id="deptFixed" hidden><label>แผนก</label><b id="deptFixedName" style="font-size:17px;color:var(--navy)"></b></div>
     <div class="modes" role="radiogroup" aria-label="โหมดสแกน">
     </div>
     <div class="card" style="padding:10px">
@@ -258,7 +260,7 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
       S.noLogin = !!(cfg && cfg.noLogin);
       if (!S.token) { if (S.noLogin) guestMode(); else showLogin(); return; }
       return call({ action: 'me', token: S.token }).then(function (r) {
-        var canScan = r.user.role === 'ADMIN' || r.user.role === 'PC';
+        var canScan = r.user.role === 'ADMIN' || !!ROLE_MODES[r.user.role];
         if (!canScan) {
           if (S.noLogin) { S.token = null; store.set('token', null); guestMode(); return; }
           logout(true); $('#lgErr').textContent = 'บัญชี "' + r.user.displayName + '" ดูได้อย่างเดียว สแกนไม่ได้'; return;
@@ -278,7 +280,7 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
   function startScanning() {
     $('#logoutBtn').hidden = !S.user;
     S.ready = true;
-    show('#scanBox'); setMode(S.mode); startCam();
+    show('#scanBox'); renderModes(flowOfMode(S.mode)); setMode(S.mode); setDept(S.dept, true); startCam();
     next(); // ส่งใบที่ค้างจากครั้งก่อน (ถ้ามี)
   }
   $('#apiSave').addEventListener('click', function () {
@@ -310,6 +312,7 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
   function setMode(m) {
     if (!MODE_LABEL[m]) m = 'OUT_PROD';
     if (!document.querySelector('.modes .mode[data-mode="' + m + '"]')) renderModes(flowOfMode(m));
+    if (!document.querySelector('.modes .mode[data-mode="' + m + '"]')) { var first = document.querySelector('.modes .mode'); if (!first) return; m = first.getAttribute('data-mode'); }
     S.mode = m; store.set('mode', m);
     if (typeof updateConfirmMode === 'function') updateConfirmMode();
     document.querySelectorAll('.mode').forEach(function (b) {
@@ -317,8 +320,19 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
     });
   }
   /** แสดงปุ่มโหมดตาม Flow ที่เลือก */
+  // โหมดของแต่ละฝ่าย (บัญชีที่ล็อกอิน) — ผู้ดูแลและผู้ไม่ล็อกอินเห็นครบ, เซิร์ฟเวอร์ตรวจซ้ำอีกชั้น
+  var ROLE_MODES = { PC: ['OUT_PROD', 'OUT_PLATING', 'IN', 'PC_OUT', 'PC_IN'], PD: ['PD_OUT'], QC: ['QC_IN'], FG: ['FG_IN', 'FG_OUT'] };
+  function myModes(modes) {
+    if (!S.user || S.user.role === 'ADMIN') return modes;
+    var mine = ROLE_MODES[S.user.role] || [];
+    return modes.filter(function (m) { return mine.indexOf(m) >= 0; });
+  }
   function renderModes(flow) {
-    var modes = FLOW_MODES[flow] || FLOW_MODES.STD;
+    var modes = myModes(FLOW_MODES[flow] || FLOW_MODES.STD);
+    $('.modes').style.gridTemplateColumns = 'repeat(' + Math.max(1, Math.min(3, modes.length)) + ',1fr)';
+    var none = $('#roleNote');
+    none.hidden = !!modes.length;
+    if (!modes.length) none.textContent = 'บัญชี ' + (S.user ? S.user.roleLabel : '') + ' ไม่มีโหมดสแกนในแผนกนี้';
     $('.modes').innerHTML = modes.map(function (k) { return '<button class="mode" data-mode="' + k + '" role="radio">' + MODE_BTN[k][0] + '<small>' + MODE_BTN[k][1] + '</small></button>'; }).join('');
     store.set('flow', flow);
     if (flow === 'RFE') setDept('PD3', true);
@@ -339,7 +353,13 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
     if (!quiet && !lock && DEPT_FLOW[S.dept]) { var f = DEPT_FLOW[S.dept]; if (flowOfMode(S.mode) !== f) { renderModes(f); setMode(FLOW_MODES[f][0]); } }
   }
   $('#deptSel').addEventListener('change', function () { setDept(this.value); });
-  if (hash.mode && MODE_LABEL[hash.mode]) S.dept = flowOfMode(hash.mode) === 'RFE' ? 'PD3' : ''; // เปิดจากแอป: ใช้แผนกตามโหมดที่ส่งมา
+  // เปิดจากปุ่มกล้องในแอป: ใช้แผนกตามที่เลือกในแอป และล็อกไว้ (ไม่แสดง Dropdown)
+  S.fromApp = !!(hash.mode && MODE_LABEL[hash.mode]);
+  if (S.fromApp) {
+    S.dept = flowOfMode(hash.mode) === 'RFE' ? 'PD3' : '';
+    document.querySelector('.deptbar').hidden = true;
+    if (S.dept) { $('#deptFixed').hidden = false; $('#deptFixedName').textContent = $('#deptSel option[value="' + S.dept + '"]').textContent; }
+  }
 
   // ---------- กล้อง (เขียนเอง ไม่ใช้ไลบรารี) ----------
   // หลักการแบบแอปสแกนจ่ายเงิน: วิดีโอเล่นตลอด ไม่หยุด, การอ่าน QR แยกออกไปไม่ให้ภาพค้าง
@@ -589,7 +609,7 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
         var cv = grab(center, center ? 900 : 1280);
         decodeCanvas(cv).then(function (text) {
           autoBusy = false;
-          if (!text || S.hold || pendingCode || gen !== C.gen || deptLocked()) return;
+          if (!text || S.hold || pendingCode || gen !== C.gen || deptLocked() || !document.querySelector('.modes .mode')) return;
           var t = String(text).trim();
           if (!t) return;
           if (t === lastSeen.t && Date.now() - lastSeen.at < 3000) { lastSeen.at = Date.now(); return; }
