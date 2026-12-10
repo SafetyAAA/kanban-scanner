@@ -119,7 +119,7 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
     <label for="lgUser">ชื่อผู้ใช้</label>
     <input class="field" id="lgUser" autocapitalize="off" required>
     <label for="lgPin">PIN</label>
-    <input class="field" id="lgPin" type="password" inputmode="numeric" required>
+    <input class="field" id="lgPin" type="password" autocapitalize="off" required>
     <button class="btn btn-primary btn-block" id="lgBtn">เข้าสู่ระบบ</button>
     <div class="err" id="lgErr"></div>
   </form>
@@ -130,13 +130,16 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
       <label for="deptSel">แผนก</label>
       <select class="field" id="deptSel">
         <option value="" disabled>— เลือกแผนก —</option>
-        <option value="PD1">PD1</option><option value="PD2">PD2</option><option value="PD3">PD3 · Robot Foot Engine</option>
+        <option value="PD1">PD1</option><option value="PD2">PD2</option><option value="PD3">PD3</option>
         <option value="PD5">PD5</option><option value="PD6">PD6</option>
       </select>
     </div>
     <div class="dept-note" id="deptNote" hidden></div>
     <div class="dept-note" id="roleNote" hidden></div>
-    <div class="deptbar" id="deptFixed" hidden><label>แผนก</label><b id="deptFixedName" style="font-size:17px;color:var(--navy)"></b></div>
+    <div class="deptbar" id="deptFixed" hidden style="flex-wrap:wrap;row-gap:4px">
+      <label>แผนก</label><b id="deptFixedName" style="font-size:17px;color:var(--navy)"></b>
+      <span id="partFixedRow" hidden style="flex-basis:100%;display:flex;gap:10px;align-items:baseline"><label>Part</label><b id="partFixedName" style="color:var(--navy)"></b></span>
+    </div>
     <div class="modes" role="radiogroup" aria-label="โหมดสแกน">
     </div>
     <div class="card" style="padding:10px">
@@ -189,7 +192,32 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
     PD_OUT: ['PD', 'ยิงออก'], PC_OUT: ['PC', 'ยิงออก'], PC_IN: ['PC', 'รับเข้า'], QC_IN: ['QC', 'รับเข้า'], FG_IN: ['FG', 'รับเข้า'], FG_OUT: ['FG', 'รับออก'] };
   // Flow: STD = แบบเดิม, RFE = Robot Foot Engine (ชุด 1: PD/PC, ชุด 2: QC/FG)
   var FLOW_MODES = { STD: ['OUT_PROD', 'OUT_PLATING', 'IN'], RFE: ['PD_OUT', 'PC_OUT', 'PC_IN', 'QC_IN', 'FG_IN', 'FG_OUT'] };
-  function flowOfMode(m) { return FLOW_MODES.RFE.indexOf(m) >= 0 ? 'RFE' : 'STD'; }
+  function flowOfMode(m) { for (var f in FLOW_MODES) if (FLOW_MODES[f].indexOf(m) >= 0) return f; return 'STD'; }
+  var FLOW_DEPT = { RFE: 'PD3' }; // Flow → แผนก (Flow ที่สร้างเองในแอปเพิ่มเข้ามาจากเซิร์ฟเวอร์)
+  var CUSTOM_KEYS = { mode: [], flow: [] };
+  /** ลงทะเบียน Flow ที่ผู้ดูแลสร้างเองในแอป (ตั้งค่า → จัดการ Flow) */
+  function registerFlows(list) {
+    CUSTOM_KEYS.mode.forEach(function (k) {
+      delete MODE_LABEL[k]; delete MODE_BTN[k];
+      for (var r in ROLE_MODES) ROLE_MODES[r] = ROLE_MODES[r].filter(function (m) { return m !== k; });
+    });
+    CUSTOM_KEYS.flow.forEach(function (k) { delete FLOW_MODES[k]; delete FLOW_DEPT[k]; });
+    CUSTOM_KEYS = { mode: [], flow: [] };
+    (list || []).forEach(function (f) {
+      if (!f || !f.id || !f.steps) return;
+      var n = f.steps.length, modes = [];
+      f.steps.forEach(function (stp, j) {
+        var mk = f.id + '_S' + (j + 1), w = String(stp.label).split(' ');
+        MODE_LABEL[mk] = stp.label;
+        MODE_BTN[mk] = w.length > 1 ? [w[0], w.slice(1).join(' ')] : [stp.label, '→ ' + ((f.statuses[(j + 1) % n] || {}).label || '')];
+        if (!ROLE_MODES[stp.role]) ROLE_MODES[stp.role] = [];
+        ROLE_MODES[stp.role].push(mk);
+        modes.push(mk); CUSTOM_KEYS.mode.push(mk);
+      });
+      FLOW_MODES[f.id] = modes; FLOW_DEPT[f.id] = f.dept; CUSTOM_KEYS.flow.push(f.id);
+    });
+  }
+  function deptFlows(d) { var o = []; for (var f in FLOW_DEPT) if (FLOW_DEPT[f] === d && FLOW_MODES[f]) o.push(f); return o; }
   var REASON_LABEL = { OK: 'สำเร็จ', BAD_FORMAT: 'รูปแบบรหัสผิด', THAI_KEYBOARD: 'แป้นพิมพ์ภาษาไทย', BAD_MODE: 'โหมดผิด',
     DUPLICATE_FAST: 'สแกนซ้ำเร็วเกินไป', NOT_FOUND: 'ไม่พบใบ', OLD_REVISION: 'ใบเก่าที่ถูกแทนแล้ว', LOST: 'ใบถูกปิดแล้ว',
     NOT_SENT: 'ยังไม่เคยส่งออก', ALREADY_OUT: 'ส่งออกซ้ำ', ALREADY_IN: 'รับคืนซ้ำ', ERROR: 'ข้อผิดพลาด' , WRONG_STEP: 'ข้ามขั้น / ยังไม่ถึงขั้นนี้', ALREADY_DONE: 'ทำขั้นนี้ไปแล้ว', WRONG_SET: 'โหมดไม่ตรงกับใบ' };
@@ -210,7 +238,7 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
   location.hash.replace(/^#/, '').split('&').forEach(function (kv) { var i = kv.indexOf('='); if (i > 0) hash[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1)); });
   if (hash.api && /^https:\/\/script\.google\.com\/.+\/exec$/.test(hash.api)) store.set('api', hash.api);
   if (hash.api && /^http:\/\/localhost(:\d+)?\//.test(hash.api) && location.hostname === 'localhost') store.set('api', hash.api);
-  if (hash.mode && MODE_LABEL[hash.mode]) store.set('mode', hash.mode);
+  if (hash.mode && /^[A-Z0-9_]+$/.test(hash.mode)) store.set('mode', hash.mode);
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
 
   var S = { api: store.get('api'), token: store.get('token'), user: null, mode: store.get('mode') || 'OUT_PROD',
@@ -245,6 +273,7 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
     S.token = d.token; store.set('token', d.token);
     if (d.apiUrl) { S.api = d.apiUrl; store.set('api', d.apiUrl); }
     if (d.mode && MODE_LABEL[d.mode]) setMode(d.mode);
+    else if (d.mode) { S.mode = d.mode; store.set('mode', d.mode); }
     boot();
   });
   function askOpener() {
@@ -258,6 +287,7 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
     if (!S.api) { show('#apiBox'); return; }
     call({ action: 'config' }).then(function (cfg) {
       S.noLogin = !!(cfg && cfg.noLogin);
+      if (cfg && cfg.flows) { registerFlows(cfg.flows); store.set('flows', JSON.stringify(cfg.flows)); }
       if (!S.token) { if (S.noLogin) guestMode(); else showLogin(); return; }
       return call({ action: 'me', token: S.token }).then(function (r) {
         var canScan = r.user.role === 'ADMIN' || !!ROLE_MODES[r.user.role];
@@ -328,37 +358,44 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
     return modes.filter(function (m) { return mine.indexOf(m) >= 0; });
   }
   function renderModes(flow) {
-    var modes = myModes(FLOW_MODES[flow] || FLOW_MODES.STD);
+    var list = Array.isArray(flow) ? flow : [flow], all = [];
+    list.forEach(function (f) { (FLOW_MODES[f] || []).forEach(function (m) { all.push(m); }); });
+    if (!all.length) all = FLOW_MODES.STD;
+    flow = list[0];
+    var modes = myModes(all);
     $('.modes').style.gridTemplateColumns = 'repeat(' + Math.max(1, Math.min(3, modes.length)) + ',1fr)';
     var none = $('#roleNote');
     none.hidden = !!modes.length;
     if (!modes.length) none.textContent = 'บัญชี ' + (S.user ? S.user.roleLabel : '') + ' ไม่มีโหมดสแกนในแผนกนี้';
     $('.modes').innerHTML = modes.map(function (k) { return '<button class="mode" data-mode="' + k + '" role="radio">' + MODE_BTN[k][0] + '<small>' + MODE_BTN[k][1] + '</small></button>'; }).join('');
     store.set('flow', flow);
-    if (flow === 'RFE') setDept('PD3', true);
-    else if (S.dept && DEPT_FLOW[S.dept]) setDept('', true);
+    if (FLOW_DEPT[flow]) setDept(FLOW_DEPT[flow], true);
+    else if (S.dept && deptFlows(S.dept).length) setDept('', true);
   }
   $('.modes').addEventListener('click', function (e) { var b = e.target.closest('.mode'); if (b) setMode(b.getAttribute('data-mode')); });
   // ---------- เลือกแผนก: PD3 = Robot Foot Engine, แผนกอื่นยังไม่มี Flow (ปิดการสแกน) ----------
-  var DEPT_FLOW = { PD3: 'RFE' }; // PD1, PD2, PD5, PD6 — เพิ่ม Flow ภายหลัง
+  try { registerFlows(JSON.parse(store.get('flows') || '[]')); } catch (e) { } // Flow ที่จำไว้จากครั้งก่อน (อัปเดตอีกครั้งเมื่อเชื่อมต่อเซิร์ฟเวอร์)
   S.dept = store.get('dept') || '';
-  function deptLocked() { return !!(S.dept && !DEPT_FLOW[S.dept]); }
+  function deptLocked() { return !!(S.dept && !deptFlows(S.dept).length); }
   function setDept(d, quiet) {
     S.dept = d || ''; store.set('dept', S.dept || null);
     $('#deptSel').value = S.dept;
     var lock = deptLocked();
     $('#deptNote').hidden = !lock;
     $('.modes').hidden = lock;
-    if (lock) $('#deptNote').textContent = 'แผนก ' + S.dept + ' ยังไม่มี Flow — จะเพิ่มให้ภายหลัง (สแกนไม่ได้)';
-    if (!quiet && !lock && DEPT_FLOW[S.dept]) { var f = DEPT_FLOW[S.dept]; if (flowOfMode(S.mode) !== f) { renderModes(f); setMode(FLOW_MODES[f][0]); } }
+    if (lock) $('#deptNote').textContent = 'แผนก ' + S.dept + ' ยังไม่มี Flow — ผู้ดูแลสร้างได้ในแอป (ตั้งค่า → จัดการ Flow)';
+    if (!quiet && !lock) { var fs = deptFlows(S.dept); if (fs.indexOf(flowOfMode(S.mode)) < 0 || fs.length > 1) { renderModes(fs); var fm = myModes(FLOW_MODES[fs[0]])[0] || FLOW_MODES[fs[0]][0]; setMode(fs.indexOf(flowOfMode(S.mode)) >= 0 ? S.mode : fm); } }
   }
   $('#deptSel').addEventListener('change', function () { setDept(this.value); });
   // เปิดจากปุ่มกล้องในแอป: ใช้แผนกตามที่เลือกในแอป และล็อกไว้ (ไม่แสดง Dropdown)
-  S.fromApp = !!(hash.mode && MODE_LABEL[hash.mode]);
+  S.fromApp = !!(hash.mode && /^[A-Z0-9_]+$/.test(hash.mode));
   if (S.fromApp) {
-    S.dept = flowOfMode(hash.mode) === 'RFE' ? 'PD3' : '';
+    S.dept = FLOW_DEPT[flowOfMode(hash.mode)] || '';
     document.querySelector('.deptbar').hidden = true;
-    if (S.dept) { $('#deptFixed').hidden = false; $('#deptFixedName').textContent = $('#deptSel option[value="' + S.dept + '"]').textContent; }
+    if (hash.dept && /^PD\d$/.test(hash.dept)) S.dept = hash.dept;
+    S.fixedPart = hash.part || '';
+    if (S.dept) { $('#deptFixed').hidden = false; $('#deptFixedName').textContent = S.dept; }
+    if (S.dept && S.fixedPart) { $('#partFixedRow').hidden = false; $('#partFixedName').textContent = hash.pname || S.fixedPart; }
   }
 
   // ---------- กล้อง (เขียนเอง ไม่ใช้ไลบรารี) ----------
@@ -630,7 +667,10 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
   function describeCode(t) {
     var m = /^(.+)-(\d{3})-(\d{3})(?:-R(\d+))?$/.exec(String(t).toUpperCase());
     if (!m) return { ok: false, html: '<span style="color:var(--bad);font-weight:600">⚠ ไม่ใช่รูปแบบรหัสใบ Kanban — ถ้ายืนยัน ระบบจะปฏิเสธ</span>' };
-    return { ok: true, html: 'Part <b>' + esc(m[1]) + '</b> · ใบ <b>No. ' + Number(m[2]) + '/' + Number(m[3]) + '</b>' + (m[4] ? ' · <b style="color:var(--orange)">ใบทดแทน R' + m[4] + '</b>' : '') };
+    var pc = m[1].replace(/-QC$/, '');
+    var other = S.fixedPart && pc !== S.fixedPart;
+    return { ok: true, html: 'Part <b>' + esc(m[1]) + '</b> · ใบ <b>No. ' + Number(m[2]) + '/' + Number(m[3]) + '</b>' + (m[4] ? ' · <b style="color:var(--orange)">ใบทดแทน R' + m[4] + '</b>' : '') +
+      (other ? '<div style="color:var(--bad);font-weight:700;margin-top:6px">⚠ ใบนี้ไม่ใช่ของ Part ที่เลือกในแอป (' + esc(S.fixedPart) + ') — ตรวจให้แน่ใจก่อนยืนยัน</div>' : '') };
   }
   function showConfirm(t) {
     pendingCode = t; S.hold = true;
@@ -770,7 +810,7 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
   document.addEventListener('click', function () { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume(); } catch (e) { } }, { once: true });
 
   // เปิดจากแอป: ขอ token จากแอปก่อน (รอสั้น ๆ) ไม่งั้นใช้ token ที่จำไว้/ให้เข้าสู่ระบบ
-  setWho(); setMode(S.mode); setDept(S.dept, true);
+  setWho(); if (MODE_LABEL[S.mode]) setMode(S.mode); setDept(S.dept, true);
   if (askOpener()) {
     var tries = 0;
     var iv = setInterval(function () {
