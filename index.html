@@ -198,7 +198,7 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
   /** ลงทะเบียน Flow ที่ผู้ดูแลสร้างเองในแอป (ตั้งค่า → จัดการ Flow) */
   function registerFlows(list) {
     CUSTOM_KEYS.mode.forEach(function (k) {
-      delete MODE_LABEL[k]; delete MODE_BTN[k];
+      delete MODE_LABEL[k]; delete MODE_BTN[k]; delete MODE_DIR[k];
       for (var r in ROLE_MODES) ROLE_MODES[r] = ROLE_MODES[r].filter(function (m) { return m !== k; });
     });
     CUSTOM_KEYS.flow.forEach(function (k) { delete FLOW_MODES[k]; delete FLOW_DEPT[k]; });
@@ -212,6 +212,7 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
         MODE_BTN[mk] = w.length > 1 ? [w[0], w.slice(1).join(' ')] : [stp.label, '→ ' + ((f.statuses[(j + 1) % n] || {}).label || '')];
         if (!ROLE_MODES[stp.role]) ROLE_MODES[stp.role] = [];
         ROLE_MODES[stp.role].push(mk);
+        if (stp.dir === 'OUT' || stp.dir === 'IN') MODE_DIR[mk] = stp.dir;
         modes.push(mk); CUSTOM_KEYS.mode.push(mk);
       });
       FLOW_MODES[f.id] = modes; FLOW_DEPT[f.id] = f.dept; CUSTOM_KEYS.flow.push(f.id);
@@ -258,7 +259,7 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
   function show(id) { ['#apiBox', '#loginBox', '#scanBox'].forEach(function (s) { $(s).hidden = s !== id; }); }
   function setWho() {
     $('#dot').classList.toggle('on', !!S.user || !!S.noLogin);
-    $('#who').textContent = S.user ? S.user.displayName + ' · ' + S.user.roleLabel : S.noLogin ? 'ใช้งานได้โดยไม่ต้องเข้าสู่ระบบ' : 'ยังไม่ได้เข้าสู่ระบบ';
+    $('#who').textContent = S.user ? S.user.displayName + ' · ' + S.user.roleLabel + (S.user.scopeLabel && S.user.scope ? ' · ' + S.user.scopeLabel : '') : S.noLogin ? 'ใช้งานได้โดยไม่ต้องเข้าสู่ระบบ' : 'ยังไม่ได้เข้าสู่ระบบ';
   }
 
   // ---------- รับ token จากแอป (เมื่อเปิดจากปุ่ม "กล้อง") ----------
@@ -352,9 +353,12 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
   /** แสดงปุ่มโหมดตาม Flow ที่เลือก */
   // โหมดของแต่ละฝ่าย (บัญชีที่ล็อกอิน) — ผู้ดูแลและผู้ไม่ล็อกอินเห็นครบ, เซิร์ฟเวอร์ตรวจซ้ำอีกชั้น
   var ROLE_MODES = { PC: ['OUT_PROD', 'OUT_PLATING', 'IN', 'PC_OUT', 'PC_IN'], PD: ['PD_OUT'], QC: ['QC_IN'], FG: ['FG_IN', 'FG_OUT'] };
+  // ทิศของโหมด (ยิงออก/รับเข้า) — บัญชีที่ตั้งสิทธิ์สแกนไว้จะเห็นเฉพาะทิศของตัวเอง (เซิร์ฟเวอร์ตรวจซ้ำ)
+  var MODE_DIR = { OUT_PROD: 'OUT', OUT_PLATING: 'OUT', PC_OUT: 'OUT', FG_OUT: 'OUT', PD_OUT: 'OUT', IN: 'IN', PC_IN: 'IN', FG_IN: 'IN', QC_IN: 'IN' };
   function myModes(modes) {
     if (!S.user || S.user.role === 'ADMIN') return modes;
-    var mine = ROLE_MODES[S.user.role] || [];
+    var sc = S.user.scope || '';
+    var mine = (ROLE_MODES[S.user.role] || []).filter(function (m) { return !sc || !MODE_DIR[m] || MODE_DIR[m] === sc; });
     return modes.filter(function (m) { return mine.indexOf(m) >= 0; });
   }
   function renderModes(flow) {
