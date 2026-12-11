@@ -813,6 +813,9 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
   }
   document.addEventListener('click', function () { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume(); } catch (e) { } }, { once: true });
 
+  // แอปเปิดหน้านี้ซ้ำในแท็บเดิม (ชื่อ kbScanner) โดยเปลี่ยนแค่ #… ซึ่งเบราว์เซอร์จะไม่โหลดหน้าใหม่
+  // → โหลดใหม่ทุกครั้ง เพื่อรับบัญชี/โหมดล่าสุดจากแอป (ไม่ค้างบัญชีของคนก่อนหน้า)
+  window.addEventListener('hashchange', function () { if (location.hash.length > 1) location.reload(); });
   // เปิดจากแอป: ขอ token จากแอปก่อน (รอสั้น ๆ) ไม่งั้นใช้ token ที่จำไว้/ให้เข้าสู่ระบบ
   setWho(); if (MODE_LABEL[S.mode]) setMode(S.mode); setDept(S.dept, true);
   if (askOpener()) {
