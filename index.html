@@ -203,7 +203,13 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
   // Flow: STD = แบบเดิม, RFE = Robot Foot Engine (ชุด 1: PD/PC, ชุด 2: QC/FG)
   var FLOW_MODES = { STD: ['OUT_PROD', 'OUT_PLATING', 'IN'], RFE: ['PD_OUT', 'PC_OUT', 'PC_IN', 'QC_IN', 'FG_IN', 'FG_OUT'] };
   function flowOfMode(m) { for (var f in FLOW_MODES) if (FLOW_MODES[f].indexOf(m) >= 0) return f; return 'STD'; }
-  var FLOW_DEPT = { RFE: 'PD3' }; // Flow → แผนก (Flow ที่สร้างเองในแอปเพิ่มเข้ามาจากเซิร์ฟเวอร์)
+  var FLOW_DEPT = { RFE: 'PD3', RFD: 'PD3' }; // Flow → แผนก (Flow ที่สร้างเองในแอปเพิ่มเข้ามาจากเซิร์ฟเวอร์)
+  // RFD = Robot Foot Engine + เจาะ (PD3 ผ่าน 2 line: เจาะ → Robot) — ต้องตรงกับ FLOWS.RFD ใน Rules.gs
+  (function () {
+    var L = { RFD_DRILL_OUT: 'PD3 เจาะ ยิงออก', RFD_ROBOT_OUT: 'PD3 Robot ยิงออก', RFD_PC_OUT: 'PC ยิงออก', RFD_PC_IN: 'PC รับเข้า', RFD_QC_IN: 'QC รับเข้า', RFD_FG_IN: 'FG รับเข้า', RFD_FG_OUT: 'FG รับออก' };
+    Object.keys(L).forEach(function (m) { MODE_LABEL[m] = L[m]; MODE_BTN[m] = [L[m], 'Robot Foot + เจาะ']; });
+    FLOW_MODES.RFD = Object.keys(L);
+  })();
   var CUSTOM_KEYS = { mode: [], flow: [] };
   /** ลงทะเบียน Flow ที่ผู้ดูแลสร้างเองในแอป (ตั้งค่า → จัดการ Flow) */
   function registerFlows(list) {
@@ -386,9 +392,10 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
   });
   /** แสดงปุ่มโหมดตาม Flow ที่เลือก */
   // โหมดของแต่ละฝ่าย (บัญชีที่ล็อกอิน) — ผู้ดูแลและผู้ไม่ล็อกอินเห็นครบ, เซิร์ฟเวอร์ตรวจซ้ำอีกชั้น
-  var ROLE_MODES = { PC: ['OUT_PROD', 'OUT_PLATING', 'IN', 'PC_OUT', 'PC_IN'], PD: ['PD_OUT'], QC: ['QC_IN'], FG: ['FG_IN', 'FG_OUT'] };
+  var ROLE_MODES = { PC: ['OUT_PROD', 'OUT_PLATING', 'IN', 'PC_OUT', 'PC_IN', 'RFD_PC_OUT', 'RFD_PC_IN'], PD: ['PD_OUT', 'RFD_DRILL_OUT', 'RFD_ROBOT_OUT'], QC: ['QC_IN', 'RFD_QC_IN'], FG: ['FG_IN', 'FG_OUT', 'RFD_FG_IN', 'RFD_FG_OUT'] };
   // ทิศของโหมด (ยิงออก/รับเข้า) — บัญชีที่ตั้งสิทธิ์สแกนไว้จะเห็นเฉพาะทิศของตัวเอง (เซิร์ฟเวอร์ตรวจซ้ำ)
-  var MODE_DIR = { OUT_PROD: 'OUT', OUT_PLATING: 'OUT', PC_OUT: 'OUT', FG_OUT: 'OUT', PD_OUT: 'OUT', IN: 'IN', PC_IN: 'IN', FG_IN: 'IN', QC_IN: 'IN' };
+  var MODE_DIR = { OUT_PROD: 'OUT', OUT_PLATING: 'OUT', PC_OUT: 'OUT', FG_OUT: 'OUT', PD_OUT: 'OUT', IN: 'IN', PC_IN: 'IN', FG_IN: 'IN', QC_IN: 'IN',
+    RFD_DRILL_OUT: 'OUT', RFD_ROBOT_OUT: 'OUT', RFD_PC_OUT: 'OUT', RFD_FG_OUT: 'OUT', RFD_PC_IN: 'IN', RFD_QC_IN: 'IN', RFD_FG_IN: 'IN' };
   // ---------- Flow Bracket แผนก PD3 (ใบ 2 ชุดเหมือน Robot Foot Engine) — ต้องตรงกับ setBracketFlow_ ใน Rules.gs ----------
   var ROBOT_SKIP = {}; // Flow Bracket ไม่ต้องเลือก Machine No. ทุกขั้น
   ROLE_MODES.PRESS = []; ROLE_MODES.SPOT = [];
