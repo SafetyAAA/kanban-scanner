@@ -365,7 +365,7 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
   // ---------- Machine No. (Robot 1–9): บังคับเลือกเมื่อโหมดยิงออกของ PC (เซิร์ฟเวอร์ตรวจซ้ำ) ----------
   var ROBOT_MAX = 9;
   function curRobot() { var n = Math.floor(Number(store.get('robot')) || 0); return n >= 1 && n <= ROBOT_MAX ? n : 0; }
-  function needsRobot(m) { return MODE_DIR[m] === 'OUT' && (ROLE_MODES.PC || []).indexOf(m) >= 0; }
+  function needsRobot(m) { return MODE_DIR[m] === 'OUT' && !ROBOT_SKIP[m] && (ROLE_MODES.PC || []).indexOf(m) >= 0; }
   function renderRobot() {
     var box = $('#robotPick'); if (!box) return;
     var need = needsRobot(S.mode), r = curRobot(), h = '';
@@ -388,6 +388,26 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
   var ROLE_MODES = { PC: ['OUT_PROD', 'OUT_PLATING', 'IN', 'PC_OUT', 'PC_IN'], PD: ['PD_OUT'], QC: ['QC_IN'], FG: ['FG_IN', 'FG_OUT'] };
   // ทิศของโหมด (ยิงออก/รับเข้า) — บัญชีที่ตั้งสิทธิ์สแกนไว้จะเห็นเฉพาะทิศของตัวเอง (เซิร์ฟเวอร์ตรวจซ้ำ)
   var MODE_DIR = { OUT_PROD: 'OUT', OUT_PLATING: 'OUT', PC_OUT: 'OUT', FG_OUT: 'OUT', PD_OUT: 'OUT', IN: 'IN', PC_IN: 'IN', FG_IN: 'IN', QC_IN: 'IN' };
+  // ---------- Flow Bracket แผนก PD3 (ใบ 2 ชุดเหมือน Robot Foot Engine) — ต้องตรงกับ addBracketFlow_ ใน Rules.gs ----------
+  var ROBOT_SKIP = {}; // PC ยิงออกครั้งที่ 2 (→ Coating) ไม่ต้องเลือก Machine No.
+  ROLE_MODES.PRESS = []; ROLE_MODES.ROBOT = []; ROLE_MODES.SPOT = [];
+  function addBracket(id, tag, order) {
+    var k = function (s) { return id + '_' + s; };
+    var pc1 = k('PC_OUT1'), pc2 = k('PC_OUT2'), pcin = k('PC_IN'), st = order.map(function (r) { return k(r + '_OUT'); });
+    function def(m, label, top, role, dir) { MODE_LABEL[m] = label; MODE_BTN[m] = [top, tag]; ROLE_MODES[role].push(m); MODE_DIR[m] = dir; }
+    def(pc1, 'PC ยิงออก → ' + order[0], 'PC ยิงออก → ' + order[0], 'PC', 'OUT');
+    st.forEach(function (m, i) { def(m, order[i] + ' ยิงออก', order[i] + ' ยิงออก', order[i], 'OUT'); });
+    def(pc2, 'PC ยิงออก → Coating', 'PC ยิงออก → Coating', 'PC', 'OUT');
+    def(pcin, 'PC รับเข้า', 'PC รับเข้า', 'PC', 'IN');
+    def(k('QC_IN'), 'QC รับเข้า', 'QC รับเข้า', 'QC', 'IN');
+    def(k('FG_IN'), 'FG รับเข้า', 'FG รับเข้า', 'FG', 'IN');
+    def(k('FG_OUT'), 'FG รับออก', 'FG รับออก', 'FG', 'OUT');
+    ROBOT_SKIP[pc2] = 1;
+    FLOW_MODES[id] = [pc1].concat(st, [pc2, pcin, k('QC_IN'), k('FG_IN'), k('FG_OUT')]);
+    FLOW_DEPT[id] = 'PD3';
+  }
+  addBracket('BDS', 'DIFF SENSOR FIX', ['PRESS', 'ROBOT', 'SPOT']);
+  addBracket('BHI', 'HARNESS INMANI', ['PRESS', 'SPOT', 'ROBOT']);
   function myModes(modes) {
     if (!S.user || S.user.role === 'ADMIN') return modes;
     var sc = S.user.scope || '';
