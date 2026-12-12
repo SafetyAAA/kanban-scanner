@@ -366,7 +366,7 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
   // ---------- Machine No. (Robot 1–9): บังคับเลือกเมื่อโหมดยิงออกของ PC (เซิร์ฟเวอร์ตรวจซ้ำ) ----------
   var ROBOT_MAX = 9;
   function curRobot() { var n = Math.floor(Number(store.get('robot')) || 0); return n >= 1 && n <= ROBOT_MAX ? n : 0; }
-  function needsRobot(m) { return MODE_DIR[m] === 'OUT' && !ROBOT_SKIP[m] && (ROLE_MODES.PC || []).indexOf(m) >= 0; }
+  function needsRobot(m) { return false; } // Machine No. กำหนดไว้ใน Part ตั้งแต่สร้าง — ไม่ต้องเลือกตอนสแกนแล้ว (เซิร์ฟเวอร์ใส่ให้อัตโนมัติ)
   function renderRobot() {
     var box = $('#robotPick'); if (!box) return;
     var need = needsRobot(S.mode), r = curRobot(), h = '';
