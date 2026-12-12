@@ -390,13 +390,14 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
   var MODE_DIR = { OUT_PROD: 'OUT', OUT_PLATING: 'OUT', PC_OUT: 'OUT', FG_OUT: 'OUT', PD_OUT: 'OUT', IN: 'IN', PC_IN: 'IN', FG_IN: 'IN', QC_IN: 'IN' };
   // ---------- Flow Bracket แผนก PD3 (ใบ 2 ชุดเหมือน Robot Foot Engine) — ต้องตรงกับ addBracketFlow_ ใน Rules.gs ----------
   var ROBOT_SKIP = {}; // PC ยิงออกครั้งที่ 2 (→ Coating) ไม่ต้องเลือก Machine No.
-  ROLE_MODES.PRESS = []; ROLE_MODES.ROBOT = []; ROLE_MODES.SPOT = [];
+  ROLE_MODES.PRESS = []; ROLE_MODES.SPOT = [];
+  var STATION_ROLE = { PRESS: 'PRESS', SPOT: 'SPOT', PD3: 'PD' }; // ขั้น PD3 สแกนโดยฝ่าย PD
   function addBracket(id, tag, order) {
     var k = function (s) { return id + '_' + s; };
     var pc1 = k('PC_OUT1'), pc2 = k('PC_OUT2'), pcin = k('PC_IN'), st = order.map(function (r) { return k(r + '_OUT'); });
     function def(m, label, top, role, dir) { MODE_LABEL[m] = label; MODE_BTN[m] = [top, tag]; ROLE_MODES[role].push(m); MODE_DIR[m] = dir; }
     def(pc1, 'PC ยิงออก → ' + order[0], 'PC ยิงออก → ' + order[0], 'PC', 'OUT');
-    st.forEach(function (m, i) { def(m, order[i] + ' ยิงออก', order[i] + ' ยิงออก', order[i], 'OUT'); });
+    st.forEach(function (m, i) { def(m, order[i] + ' ยิงออก', order[i] + ' ยิงออก', STATION_ROLE[order[i]], 'OUT'); });
     def(pc2, 'PC ยิงออก → Coating', 'PC ยิงออก → Coating', 'PC', 'OUT');
     def(pcin, 'PC รับเข้า', 'PC รับเข้า', 'PC', 'IN');
     def(k('QC_IN'), 'QC รับเข้า', 'QC รับเข้า', 'QC', 'IN');
@@ -406,8 +407,8 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
     FLOW_MODES[id] = [pc1].concat(st, [pc2, pcin, k('QC_IN'), k('FG_IN'), k('FG_OUT')]);
     FLOW_DEPT[id] = 'PD3';
   }
-  addBracket('BDS', 'DIFF SENSOR FIX', ['PRESS', 'ROBOT', 'SPOT']);
-  addBracket('BHI', 'HARNESS INMANI', ['PRESS', 'SPOT', 'ROBOT']);
+  addBracket('BDS', 'DIFF SENSOR FIX', ['PRESS', 'PD3', 'SPOT']);
+  addBracket('BHI', 'HARNESS INMANI', ['PRESS', 'SPOT', 'PD3']);
   function myModes(modes) {
     if (!S.user || S.user.role === 'ADMIN') return modes;
     var sc = S.user.scope || '';
