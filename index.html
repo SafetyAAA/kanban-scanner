@@ -392,7 +392,7 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
   });
   /** แสดงปุ่มโหมดตาม Flow ที่เลือก */
   // โหมดของแต่ละฝ่าย (บัญชีที่ล็อกอิน) — ผู้ดูแลและผู้ไม่ล็อกอินเห็นครบ, เซิร์ฟเวอร์ตรวจซ้ำอีกชั้น
-  var ROLE_MODES = { PC: ['OUT_PROD', 'OUT_PLATING', 'IN', 'PC_OUT', 'PC_IN', 'RFD_PC_OUT', 'RFD_PC_IN'], PD: ['PD_OUT', 'RFD_DRILL_OUT', 'RFD_ROBOT_OUT'], QC: ['QC_IN', 'RFD_QC_IN'], FG: ['FG_IN', 'FG_OUT', 'RFD_FG_IN', 'RFD_FG_OUT'] };
+  var ROLE_MODES = { PC: ['OUT_PROD', 'OUT_PLATING', 'IN', 'PC_OUT', 'PC_IN', 'RFD_PC_OUT', 'RFD_PC_IN'], PD: ['PD_OUT', 'RFD_ROBOT_OUT'], DRILL: ['RFD_DRILL_OUT'], QC: ['QC_IN', 'RFD_QC_IN'], FG: ['FG_IN', 'FG_OUT', 'RFD_FG_IN', 'RFD_FG_OUT'] };
   // ทิศของโหมด (ยิงออก/รับเข้า) — บัญชีที่ตั้งสิทธิ์สแกนไว้จะเห็นเฉพาะทิศของตัวเอง (เซิร์ฟเวอร์ตรวจซ้ำ)
   var MODE_DIR = { OUT_PROD: 'OUT', OUT_PLATING: 'OUT', PC_OUT: 'OUT', FG_OUT: 'OUT', PD_OUT: 'OUT', IN: 'IN', PC_IN: 'IN', FG_IN: 'IN', QC_IN: 'IN',
     RFD_DRILL_OUT: 'OUT', RFD_ROBOT_OUT: 'OUT', RFD_PC_OUT: 'OUT', RFD_FG_OUT: 'OUT', RFD_PC_IN: 'IN', RFD_QC_IN: 'IN', RFD_FG_IN: 'IN' };
