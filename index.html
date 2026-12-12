@@ -300,6 +300,7 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
     call({ action: 'config' }).then(function (cfg) {
       S.noLogin = !!(cfg && cfg.noLogin);
       if (cfg && cfg.flows) { registerFlows(cfg.flows); store.set('flows', JSON.stringify(cfg.flows)); }
+      if (cfg && cfg.bracket) { setBracket(cfg.bracket); store.set('bracket', JSON.stringify(cfg.bracket)); }
       if (!S.token) { if (S.noLogin) guestMode(); else showLogin(); return; }
       return call({ action: 'me', token: S.token }).then(function (r) {
         var canScan = r.user.role === 'ADMIN' || !!ROLE_MODES[r.user.role];
@@ -388,27 +389,41 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
   var ROLE_MODES = { PC: ['OUT_PROD', 'OUT_PLATING', 'IN', 'PC_OUT', 'PC_IN'], PD: ['PD_OUT'], QC: ['QC_IN'], FG: ['FG_IN', 'FG_OUT'] };
   // ทิศของโหมด (ยิงออก/รับเข้า) — บัญชีที่ตั้งสิทธิ์สแกนไว้จะเห็นเฉพาะทิศของตัวเอง (เซิร์ฟเวอร์ตรวจซ้ำ)
   var MODE_DIR = { OUT_PROD: 'OUT', OUT_PLATING: 'OUT', PC_OUT: 'OUT', FG_OUT: 'OUT', PD_OUT: 'OUT', IN: 'IN', PC_IN: 'IN', FG_IN: 'IN', QC_IN: 'IN' };
-  // ---------- Flow Bracket แผนก PD3 (ใบ 2 ชุดเหมือน Robot Foot Engine) — ต้องตรงกับ addBracketFlow_ ใน Rules.gs ----------
-  var ROBOT_SKIP = {}; // PC ยิงออกครั้งที่ 2 (→ Coating) ไม่ต้องเลือก Machine No.
+  // ---------- Flow Bracket แผนก PD3 (ใบ 2 ชุดเหมือน Robot Foot Engine) — ต้องตรงกับ setBracketFlow_ ใน Rules.gs ----------
+  var ROBOT_SKIP = {}; // Flow Bracket ไม่ต้องเลือก Machine No. ทุกขั้น
   ROLE_MODES.PRESS = []; ROLE_MODES.SPOT = [];
-  var STATION_ROLE = { PRESS: 'PRESS', SPOT: 'SPOT', PD3: 'PD' }; // ขั้น PD3 สแกนโดยฝ่าย PD
-  function addBracket(id, tag, order) {
-    var k = function (s) { return id + '_' + s; };
-    var pc1 = k('PC_OUT1'), pc2 = k('PC_OUT2'), pcin = k('PC_IN'), st = order.map(function (r) { return k(r + '_OUT'); });
-    function def(m, label, top, role, dir) { MODE_LABEL[m] = label; MODE_BTN[m] = [top, tag]; ROLE_MODES[role].push(m); MODE_DIR[m] = dir; }
-    def(pc1, 'PC ยิงออก → ' + order[0], 'PC ยิงออก → ' + order[0], 'PC', 'OUT');
-    st.forEach(function (m, i) { def(m, order[i] + ' ยิงออก', order[i] + ' ยิงออก', STATION_ROLE[order[i]], 'OUT'); });
-    def(pc2, 'PC ยิงออก → Coating', 'PC ยิงออก → Coating', 'PC', 'OUT');
-    def(pcin, 'PC รับเข้า', 'PC รับเข้า', 'PC', 'IN');
-    def(k('QC_IN'), 'QC รับเข้า', 'QC รับเข้า', 'QC', 'IN');
-    def(k('FG_IN'), 'FG รับเข้า', 'FG รับเข้า', 'FG', 'IN');
-    def(k('FG_OUT'), 'FG รับออก', 'FG รับออก', 'FG', 'OUT');
-    ROBOT_SKIP[pc2] = 1;
-    FLOW_MODES[id] = [pc1].concat(st, [pc2, pcin, k('QC_IN'), k('FG_IN'), k('FG_OUT')]);
+  var BRACKET_TAG = { BDS: 'DIFF SENSOR FIX', BHI: 'HARNESS INMANI' }, BRACKET_CFG = {};
+  // ค่าเริ่มต้น — ค่าที่แก้ไขจากหน้า "จัดการ Flow" ส่งมาจากเซิร์ฟเวอร์ (cfg.bracket)
+  function addBracket(id, cfg) {
+    var pre = id + '_', k = function (s) { return pre + s; }, tag = BRACKET_TAG[id] || id;
+    Object.keys(MODE_LABEL).forEach(function (m) {
+      if (m.indexOf(pre) !== 0) return;
+      delete MODE_LABEL[m]; delete MODE_BTN[m]; delete MODE_DIR[m]; delete ROBOT_SKIP[m];
+      for (var r in ROLE_MODES) ROLE_MODES[r] = ROLE_MODES[r].filter(function (x) { return x !== m; });
+    });
+    var order = cfg.stations.map(function (x) { return x.st; });
+    var pc2 = k('PC_OUT2'), pcin = k('PC_IN'), st = order.map(function (r) { return k(r + '_OUT'); });
+    function def(m, label, role, dir) { MODE_LABEL[m] = label; MODE_BTN[m] = [label, tag]; (ROLE_MODES[role] = ROLE_MODES[role] || []).push(m); MODE_DIR[m] = dir; ROBOT_SKIP[m] = 1; }
+    st.forEach(function (m, i) { def(m, order[i] + ' ยิงออก', cfg.stations[i].role, 'OUT'); });
+    def(pc2, 'PC ยิงออก → Coating', 'PC', 'OUT');
+    def(pcin, 'PC รับเข้า', 'PC', 'IN');
+    def(k('QC_IN'), 'QC รับเข้า', 'QC', 'IN');
+    def(k('FG_IN'), 'FG รับเข้า', 'FG', 'IN');
+    def(k('FG_OUT'), 'FG รับออก', 'FG', 'OUT');
+    FLOW_MODES[id] = st.concat([pc2, pcin, k('QC_IN'), k('FG_IN'), k('FG_OUT')]);
     FLOW_DEPT[id] = 'PD3';
+    BRACKET_CFG[id] = JSON.parse(JSON.stringify(cfg));
   }
-  addBracket('BDS', 'DIFF SENSOR FIX', ['PRESS', 'PD3', 'SPOT']);
-  addBracket('BHI', 'HARNESS INMANI', ['PRESS', 'SPOT', 'PD3']);
+  /** ค่า Flow Bracket จากเซิร์ฟเวอร์ — คืน true ถ้ามีการเปลี่ยน */
+  function setBracket(cfgs) {
+    if (!cfgs) return false;
+    var ch = false;
+    Object.keys(cfgs).forEach(function (id) { if (JSON.stringify(cfgs[id]) !== JSON.stringify(BRACKET_CFG[id])) { addBracket(id, cfgs[id]); ch = true; } });
+    return ch;
+  }
+  addBracket('BDS', { name: 'BRACKET; DIFF SENSOR FIX', stations: [{ st: 'PRESS', role: 'PRESS' }, { st: 'PD3', role: 'PD' }, { st: 'SPOT', role: 'SPOT' }] });
+  addBracket('BHI', { name: 'BRACKET; HARNESS, INMANI, BOTTOM', stations: [{ st: 'PRESS', role: 'PRESS' }, { st: 'SPOT', role: 'SPOT' }, { st: 'PD3', role: 'PD' }] });
+  try { setBracket(JSON.parse(store.get('bracket') || 'null')); } catch (e) { } // ค่าที่จำไว้จากครั้งก่อน
   function myModes(modes) {
     if (!S.user || S.user.role === 'ADMIN') return modes;
     var sc = S.user.scope || '';
