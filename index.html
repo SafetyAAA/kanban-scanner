@@ -204,18 +204,6 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
   var FLOW_MODES = { STD: ['OUT_PROD', 'OUT_PLATING', 'IN'], RFE: ['PD_OUT', 'PC_OUT', 'PC_IN', 'QC_IN', 'FG_IN', 'FG_OUT'] };
   function flowOfMode(m) { for (var f in FLOW_MODES) if (FLOW_MODES[f].indexOf(m) >= 0) return f; return 'STD'; }
   var FLOW_DEPT = { RFE: 'PD3', RFD: 'PD3', RDO: 'PD3' }; // Flow → แผนก (Flow ที่สร้างเองในแอปเพิ่มเข้ามาจากเซิร์ฟเวอร์)
-  // RFD = Robot Foot Engine + เจาะ (PD3 ผ่าน 2 line: เจาะ → Robot) — ต้องตรงกับ FLOWS.RFD ใน Rules.gs
-  (function () {
-    var L = { RFD_DRILL_OUT: 'PD3 เจาะ ยิงออก', RFD_ROBOT_OUT: 'PD3 Robot ยิงออก', RFD_PC_OUT: 'PC ยิงออก', RFD_PC_IN: 'PC รับเข้า', RFD_QC_IN: 'QC รับเข้า', RFD_FG_IN: 'FG รับเข้า', RFD_FG_OUT: 'FG รับออก' };
-    Object.keys(L).forEach(function (m) { MODE_LABEL[m] = L[m]; MODE_BTN[m] = [L[m], 'Robot Foot + เจาะ']; });
-    FLOW_MODES.RFD = Object.keys(L);
-  })();
-  // RDO = Drill เจาะอย่างเดียว — ต้องตรงกับ FLOWS.RDO ใน Rules.gs
-  (function () {
-    var L = { RDO_DRILL_OUT: 'PD3 เจาะ ยิงออก', RDO_PC_OUT: 'PC ยิงออก', RDO_PC_IN: 'PC รับเข้า', RDO_QC_IN: 'QC รับเข้า', RDO_FG_IN: 'FG รับเข้า', RDO_FG_OUT: 'FG รับออก' };
-    Object.keys(L).forEach(function (m) { MODE_LABEL[m] = L[m]; MODE_BTN[m] = [L[m], 'Drill เจาะ']; });
-    FLOW_MODES.RDO = Object.keys(L);
-  })();
   var CUSTOM_KEYS = { mode: [], flow: [] };
   /** ลงทะเบียน Flow ที่ผู้ดูแลสร้างเองในแอป (ตั้งค่า → จัดการ Flow) */
   function registerFlows(list) {
@@ -313,6 +301,7 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
       S.noLogin = !!(cfg && cfg.noLogin);
       if (cfg && cfg.flows) { registerFlows(cfg.flows); store.set('flows', JSON.stringify(cfg.flows)); }
       if (cfg && cfg.bracket) { setBracket(cfg.bracket); store.set('bracket', JSON.stringify(cfg.bracket)); }
+      if (cfg && cfg.sysflows) { setSysFlows(cfg.sysflows); store.set('sysflows', JSON.stringify(cfg.sysflows)); }
       if (!S.token) { if (S.noLogin) guestMode(); else showLogin(); return; }
       return call({ action: 'me', token: S.token }).then(function (r) {
         var canScan = r.user.role === 'ADMIN' || !!ROLE_MODES[r.user.role];
@@ -438,6 +427,46 @@ label{display:block;font-size:14px;font-weight:600;color:var(--muted);margin:8px
   addBracket('BDS', { name: 'BRACKET; DIFF SENSOR FIX', stations: [{ st: 'PRESS', role: 'PRESS' }, { st: 'PD3', role: 'PD' }, { st: 'SPOT', role: 'SPOT' }] });
   addBracket('BHI', { name: 'BRACKET; HARNESS, INMANI, BOTTOM', stations: [{ st: 'PRESS', role: 'PRESS' }, { st: 'SPOT', role: 'SPOT' }, { st: 'PD3', role: 'PD' }] });
   try { setBracket(JSON.parse(store.get('bracket') || 'null')); } catch (e) { } // ค่าที่จำไว้จากครั้งก่อน
+  // ---------- Flow ที่ระบบสร้าง (RFE / RFD / RDO / มาตรฐาน) — ต้องตรงกับ setLineFlow_ / setStdCfg_ ใน Rules.gs · ค่าที่แก้ไขส่งมาจากเซิร์ฟเวอร์ (cfg.sysflows) ----------
+  var LINE_STATIONS = ['PD', 'DRILL', 'ROBOT'], LINE_LABEL = { PD: 'PD ยิงออก', DRILL: 'PD3 เจาะ ยิงออก', ROBOT: 'PD3 Robot ยิงออก' };
+  var LINE_TAG = { RFE: 'Robot Foot Engine', RFD: 'Robot Foot + เจาะ', RDO: 'Drill เจาะ' }, SYS_CFG = {};
+  function lineMode(id, st) { return id === 'RFE' && st === 'PD' ? 'PD_OUT' : id + '_' + st + '_OUT'; }
+  function lineTail(id, k) { return id === 'RFE' ? k : id + '_' + k; }
+  function addLine(id, cfg) {
+    var T = function (k) { return lineTail(id, k); }, tag = LINE_TAG[id] || id;
+    LINE_STATIONS.map(function (x) { return lineMode(id, x); }).concat(['PC_OUT', 'PC_IN', 'QC_IN', 'FG_IN', 'FG_OUT'].map(T)).forEach(function (m) {
+      delete MODE_LABEL[m]; delete MODE_BTN[m]; delete MODE_DIR[m];
+      for (var r in ROLE_MODES) ROLE_MODES[r] = ROLE_MODES[r].filter(function (x) { return x !== m; });
+    });
+    function def(m, label, role, dir) { MODE_LABEL[m] = label; MODE_BTN[m] = id === 'RFE' ? label.split(' ').length > 1 ? [label.split(' ')[0], label.split(' ').slice(1).join(' ')] : [label, ''] : [label, tag]; (ROLE_MODES[role] = ROLE_MODES[role] || []).push(m); MODE_DIR[m] = dir; }
+    var st = cfg.stations.map(function (x) { return lineMode(id, x.st); });
+    cfg.stations.forEach(function (x, i) { def(st[i], LINE_LABEL[x.st], x.role, 'OUT'); });
+    def(T('PC_OUT'), 'PC ยิงออก', 'PC', 'OUT'); def(T('PC_IN'), 'PC รับเข้า', 'PC', 'IN');
+    def(T('QC_IN'), 'QC รับเข้า', 'QC', 'IN'); def(T('FG_IN'), 'FG รับเข้า', 'FG', 'IN'); def(T('FG_OUT'), 'FG รับออก', 'FG', 'OUT');
+    FLOW_MODES[id] = st.concat(['PC_OUT', 'PC_IN', 'QC_IN', 'FG_IN', 'FG_OUT'].map(T));
+    FLOW_DEPT[id] = 'PD3';
+    SYS_CFG[id] = JSON.parse(JSON.stringify(cfg));
+  }
+  function setStd(cfg) {
+    ['OUT_PROD', 'OUT_PLATING', 'IN'].forEach(function (m) {
+      for (var r in ROLE_MODES) ROLE_MODES[r] = ROLE_MODES[r].filter(function (x) { return x !== m; });
+      (ROLE_MODES[cfg.roles[m]] = ROLE_MODES[cfg.roles[m]] || []).push(m);
+    });
+    SYS_CFG.STD = JSON.parse(JSON.stringify(cfg));
+  }
+  /** ค่า Flow ที่ระบบสร้างจากเซิร์ฟเวอร์ — คืน true ถ้ามีการเปลี่ยน */
+  function setSysFlows(cfgs) {
+    if (!cfgs) return false;
+    var ch = false;
+    ['RFE', 'RFD', 'RDO'].forEach(function (id) { if (cfgs[id] && JSON.stringify(cfgs[id]) !== JSON.stringify(SYS_CFG[id])) { addLine(id, cfgs[id]); ch = true; } });
+    if (cfgs.STD && JSON.stringify(cfgs.STD) !== JSON.stringify(SYS_CFG.STD)) { setStd(cfgs.STD); ch = true; }
+    return ch;
+  }
+  addLine('RFE', { name: 'Robot Foot Engine', stations: [{ st: 'PD', role: 'PD' }] });
+  addLine('RFD', { name: 'Robot Foot Engine + เจาะ', stations: [{ st: 'DRILL', role: 'DRILL' }, { st: 'ROBOT', role: 'PD' }] });
+  addLine('RDO', { name: 'Drill เจาะอย่างเดียว', stations: [{ st: 'DRILL', role: 'DRILL' }] });
+  SYS_CFG.STD = { name: 'มาตรฐาน', roles: { OUT_PROD: 'PC', OUT_PLATING: 'PC', IN: 'PC' } };
+  try { setSysFlows(JSON.parse(store.get('sysflows') || 'null')); } catch (e) { } // ค่าที่จำไว้จากครั้งก่อน
   function myModes(modes) {
     if (!S.user || S.user.role === 'ADMIN') return modes;
     var sc = S.user.scope || '';
